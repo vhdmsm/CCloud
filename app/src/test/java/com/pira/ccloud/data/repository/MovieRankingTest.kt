@@ -222,7 +222,7 @@ class MovieRankingTest {
         // Awards add on top of the spread weights
         val winnerParts = MovieRanking.bestOverallParts(bigWinner, currentYear)
         assertTrue(winnerParts.awardsSpread)
-        assertTrue(winnerParts.awards > 0.1)
+        assertTrue(winnerParts.awards > 0.8 * MovieRanking.AWARDS_WEIGHT)
         assertEquals(scoreNone + winnerParts.awards, winnerParts.total, 1e-9)
     }
 
