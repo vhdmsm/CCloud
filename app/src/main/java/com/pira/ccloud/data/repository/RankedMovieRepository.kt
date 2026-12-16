@@ -702,14 +702,23 @@ object MovieRanking {
         return logScale(points, 200.0)
     }
 
-    // Best Overall weights; they add up to 1
-    private const val RATING_WEIGHT = 0.30
-    private const val AWARDS_WEIGHT = 0.20
-    private const val POPULARITY_WEIGHT = 0.30
-    private const val ACTORS_WEIGHT = 0.20
+    // Best Overall weights; they add up to 1. The rating leads: at 30% (with popularity 30% and
+    // actors 20%) a 6.3 blockbuster with famous actors ranked above a well-rated 8+ movie
+    const val RATING_WEIGHT = 0.55
+    const val AWARDS_WEIGHT = 0.10
+    const val POPULARITY_WEIGHT = 0.20
+    const val ACTORS_WEIGHT = 0.15
+    // The rating part goes from 0 at this (the ranked sorts' minimum) to 1 at BEST_RATING, so the
+    // gap between a 7 and an 8 counts fully (from 5.0 every listed movie had a third of it already)
+    private const val LOWEST_RATING = MIN_IMDB
+    private const val BEST_RATING = 9.0
+
+    /** 0..1: the trusted IMDB score ([weightedRating]) from [MIN_IMDB] (0) to 9.0 (1). */
+    fun ratingScore(facts: RankedMovieRepository.MovieFacts): Double =
+        ((weightedRating(facts.imdb, ratingConfidence(facts)) - LOWEST_RATING) / (BEST_RATING - LOWEST_RATING)).coerceIn(0.0, 1.0)
 
     /**
-     * 0..1 mix of rating (IMDB, 30%), awards (20%), popularity (30%) and cast (20%).
+     * 0..1 mix of rating (IMDB, 55%), awards (10%), popularity (20%) and cast (15%).
      * Missing parts count as zero. The release year isn't weighed: the list is read one year at a
      * time, so the movies ranked together are from the same year already.
      *
@@ -786,8 +795,7 @@ object MovieRanking {
 
     fun bestOverallParts(facts: RankedMovieRepository.MovieFacts, currentYear: Int, spreadAwards: Boolean = true): BestOverallParts {
         val info = facts.info
-        // 5.0 -> 0, 9.0 -> 1
-        val rating = ((weightedRating(facts.imdb, ratingConfidence(facts)) - 5.0) / 4.0).coerceIn(0.0, 1.0)
+        val rating = ratingScore(facts)
         val popularity = info?.popularity ?: 0.0
         val actors = info?.castPopularity ?: 0.0
         val withAwards = BestOverallParts(
