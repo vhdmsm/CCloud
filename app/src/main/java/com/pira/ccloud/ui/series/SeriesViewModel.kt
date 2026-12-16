@@ -15,8 +15,14 @@ import com.pira.ccloud.data.repository.GenreRepository
 import com.pira.ccloud.data.repository.MovieRanking
 import com.pira.ccloud.data.repository.RankedListStore
 import com.pira.ccloud.data.repository.RankedMovieRepository
+import com.pira.ccloud.data.repository.RecommendationRepository
 import com.pira.ccloud.data.repository.SeriesRepository
 import com.pira.ccloud.utils.LanguageUtils
+import com.pira.ccloud.utils.RecommendationRules
+import com.pira.ccloud.utils.WatchHistory
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -38,6 +44,10 @@ class SeriesViewModel : ViewModel() {
         // After this, the site's newest-first list kept for the ranked sorts is read again in the
         // background (the kept one shows meanwhile)
         private const val SITE_LIST_MAX_AGE_MS = 2L * 60 * 60 * 1000
+        // The site's best rated lists read for the suggestions are read again after this
+        private const val BEST_RATED_MAX_AGE_MS = 24L * 60 * 60 * 1000
+        // Ranked lists whose top series are suggested too
+        private val VETTED_SORTS = listOf(FilterType.BEST_OVERALL, FilterType.TOP_RATED, FilterType.MOST_AWARDED, FilterType.TOP_PICKS)
     }
     
     private val repository = SeriesRepository()
@@ -64,6 +74,37 @@ class SeriesViewModel : ViewModel() {
         isWanted = { movie -> seriesById[movie.id]?.let { isShown(it) } ?: true },
         minYear = { if (appliesYearLimit()) MIN_START_YEAR else null }
     )
+    
+    // The series read for the suggestions, to turn them back into series
+    private val suggestedById = ConcurrentHashMap<Int, Series>()
+    private val recommendationRepository = RecommendationRepository(
+        type = "series",
+        fetchPage = { page, genreId ->
+            repository.getSeriesCached(page, genreId, FilterType.BY_IMDB, BEST_RATED_MAX_AGE_MS).map { item ->
+                suggestedById[item.id] = item
+                item.toMovie()
+            }
+        },
+        savedLists = {
+            VETTED_SORTS.flatMap { RankedListStore.series("${it.name}-0")?.series.orEmpty() }.map { item ->
+                suggestedById[item.id] = item
+                item.toMovie()
+            }
+        },
+        isWanted = { movie ->
+            MovieRanking.isCandidate(movie, FilterType.TOP_PICKS) && suggestedById[movie.id]?.let { isSuggestible(it) } == true
+        }
+    )
+    
+    // Suggested for the user from their Seen history, shown above the list (empty without history)
+    var recommendations by mutableStateOf<List<Pair<Series, String?>>>(emptyList())
+        private set
+    
+    // The genres the user likes most, named under the suggestions
+    var recommendationGenres by mutableStateOf<List<String>>(emptyList())
+        private set
+    
+    private var recommendationJob: Job? = null
     
     var series by mutableStateOf<List<Series>>(emptyList())
         private set
@@ -280,6 +321,33 @@ class SeriesViewModel : ViewModel() {
         // Year 0 means unknown, keep those
         if (appliesYearLimit() && seriesItem.year in 1 until MIN_START_YEAR) return false
         return true
+    }
+    
+    // Shown in the list with all genres (Indian and anime series stay out, Turkish ones are in)
+    private fun isSuggestible(seriesItem: Series): Boolean {
+        if (!LanguageUtils.shouldDisplayTitle(seriesItem.title)) return false
+        if (seriesItem.genres.any { it.id in HIDDEN_GENRE_IDS && TURKISH_GENRE_PART !in it.title }) return false
+        return seriesItem.year !in 1 until MIN_START_YEAR
+    }
+    
+    // Called when the screen shows, so a series just watched changes the suggestions
+    fun updateRecommendations(context: Context) {
+        val appContext = context.applicationContext
+        if (recommendationJob?.isActive == true) return
+        recommendationJob = viewModelScope.launch {
+            try {
+                val history = withContext(Dispatchers.IO) { WatchHistory.load(appContext) }
+                val result = recommendationRepository.recommend(history)
+                recommendations = result.items.mapNotNull { pick ->
+                    suggestedById[pick.movie.id]?.let { it to pick.because }
+                }
+                recommendationGenres = result.topGenres
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Only suggestions: the list works without them
+            }
+        }
     }
     
     fun loadMoreSeries() {

@@ -255,7 +255,9 @@ fun FeaturedBanner(
     year: Int,
     genres: List<String>,
     onOpen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // A line over the title, e.g. why the title is suggested
+    label: String? = null
 ) {
     val context = LocalContext.current
     val isTv = remember { DeviceUtils.isTv(context) }
@@ -291,6 +293,20 @@ fun FeaturedBanner(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = if (isTv) Alignment.Start else Alignment.CenterHorizontally
         ) {
+            if (!label.isNullOrBlank()) {
+                Text(
+                    text = label,
+                    modifier = Modifier
+                        .padding(bottom = 6.dp)
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium,
@@ -322,6 +338,58 @@ fun FeaturedBanner(
                 Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(text = tr("Watch Now"), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** A title suggested in [RecommendedRow]. */
+data class SuggestedTitle(
+    val key: String,
+    val title: String,
+    val imageUrl: String,
+    val year: Int,
+    val imdb: Double,
+    val onOpen: () -> Unit
+)
+
+/**
+ * The titles suggested for the user from what they've seen, with the genres they like most under
+ * the row's title. Shows nothing when there are none.
+ */
+@Composable
+fun RecommendedRow(titles: List<SuggestedTitle>, likedGenres: List<String>, modifier: Modifier = Modifier) {
+    if (titles.isEmpty()) return
+    val context = LocalContext.current
+    val isTv = remember { DeviceUtils.isTv(context) }
+    Column(modifier = modifier.fillMaxWidth()) {
+        SectionTitle(
+            text = tr("Recommended for You"),
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp)
+        )
+        if (likedGenres.isNotEmpty()) {
+            Text(
+                text = tr("Must-watch picks for your taste: %s", likedGenres.joinToString(" · ")),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(titles, key = { it.key }) { item ->
+                PosterCard(
+                    title = item.title,
+                    imageUrl = item.imageUrl,
+                    year = item.year,
+                    imdb = item.imdb,
+                    modifier = Modifier.width(if (isTv) 120.dp else 104.dp),
+                    onClick = item.onOpen
+                )
             }
         }
     }

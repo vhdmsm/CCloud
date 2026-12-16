@@ -24,6 +24,10 @@ object PersianStrings {
 
         // Home lists (cinema look)
         "Continue Watching" to "ادامه تماشا",
+        "Recommended for You" to "پیشنهاد برای شما",
+        "Must-watch picks for your taste: %s" to "دیدنی‌های قوی به سلیقه شما: %s",
+        "Top pick for you" to "بهترین پیشنهاد برای شما",
+        "Because you watched %s" to "چون %s را دیدید",
         "All Movies" to "همه فیلم‌ها",
         "All Series" to "همه سریال‌ها",
         "Watch Now" to "تماشا کنید",
