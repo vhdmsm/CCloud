@@ -98,6 +98,26 @@ class MovieRankingTest {
     }
 
     @Test
+    fun bestOverallPutsWellRatedMoviesAboveWeakBlockbusters() {
+        val rating = { imdb: Double -> OmdbClient.Rating(imdb, 200_000) }
+        // A 6.3 blockbuster everyone talks about, with famous leads
+        val blockbuster = MovieFacts(movie(1, 6.3, currentYear - 3), info(popularity = 99.9, relevance = 99.9, cast = 0.8), null, rating(6.3))
+        // An 8.2 drama that's known (top 5%) but not trending, with lesser-known actors
+        val drama = MovieFacts(movie(2, 8.2, currentYear - 3), info(popularity = 95.0, relevance = 97.0, cast = 0.3), null, rating(8.2))
+        assertEquals(listOf(2, 1), ranked(FilterType.BEST_OVERALL, blockbuster, drama))
+        // The same for this year's movies (awards' share spread) and for series
+        val thisYear = { f: MovieFacts -> f.copy(movie = f.movie.copy(year = currentYear)) }
+        assertEquals(listOf(2, 1), ranked(FilterType.BEST_OVERALL, thisYear(blockbuster), thisYear(drama)))
+        assertTrue(
+            MovieRanking.seriesBestOverallScore(drama, currentYear) > MovieRanking.seriesBestOverallScore(blockbuster, currentYear)
+        )
+        // A full point of IMDB rating outweighs being far more popular
+        val popular7 = MovieFacts(movie(3, 7.0, currentYear - 3), info(popularity = 99.9, relevance = 99.9, cast = 0.6), null, rating(7.0))
+        val known8 = MovieFacts(movie(4, 8.0, currentYear - 3), info(popularity = 99.0, relevance = 99.0, cast = 0.4), null, rating(8.0))
+        assertEquals(listOf(4, 3), ranked(FilterType.BEST_OVERALL, popular7, known8))
+    }
+
+    @Test
     fun leavesOutIndianMoviesButKeepsTurkishOnes() {
         for (country in listOf("India", "هند")) {
             assertFalse(country, MovieRanking.isCandidate(movie(1, 8.0, 2024, country), FilterType.BEST_OVERALL))
@@ -183,7 +203,7 @@ class MovieRankingTest {
         val parts = MovieRanking.bestOverallParts(thisYear, currentYear)
         assertTrue(parts.awardsSpread)
         assertEquals(0.0, parts.awards, 1e-9)
-        assertEquals((0.30 + 0.20 / 3) * (7.9 - 5.0) / 4.0, parts.rating, 0.01)
+        assertEquals((MovieRanking.RATING_WEIGHT + MovieRanking.AWARDS_WEIGHT / 3) * (7.9 - 6.0) / 3.0, parts.rating, 0.01)
         // Last year's movies are recent too (they're ranked together); older ones get no such help
         val lastYear = MovieFacts(movie(2, 7.9, currentYear - 1), info(popularity = 99.996, relevance = 99.873, cast = 0.5), null)
         assertTrue(MovieRanking.bestOverallParts(lastYear, currentYear).awardsSpread)
