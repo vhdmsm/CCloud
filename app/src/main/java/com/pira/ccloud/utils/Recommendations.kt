@@ -38,6 +38,11 @@ object RecommendationRules {
     private const val VETTED_BONUS = 0.08
     // Each title already picked with the same main genre takes this off, so the row isn't all one genre
     private const val SAME_GENRE_PENALTY = 0.06
+    // Most taken off for the genres and countries of titles marked "Not for me" (reached at
+    // DISLIKES_FOR_FULL_PENALTY of them; fewer take off less)
+    private const val DISLIKED_GENRE_SHARE = 0.4
+    private const val DISLIKED_COUNTRY_SHARE = 0.15
+    private const val DISLIKES_FOR_FULL_PENALTY = 3.0
 
     data class Taste(
         // Genre name -> share of the taste (they add up to 1)
@@ -46,7 +51,12 @@ object RecommendationRules {
         // A genre's id on the site, by name (to read the site's lists for that genre)
         val genreIds: Map<String, Int>,
         // The titles the taste was read from, to say why a title is suggested
-        val sources: List<Pair<Movie, Double>>
+        val sources: List<Pair<Movie, Double>>,
+        // Genres and countries of the titles marked "Not for me" (they add up to 1 each)
+        val avoidGenres: Map<String, Double> = emptyMap(),
+        val avoidCountries: Map<String, Double> = emptyMap(),
+        // How strongly they count (0 to 1, by how many titles were marked)
+        val avoidStrength: Double = 0.0
     ) {
         val isEmpty get() = genres.isEmpty()
 
@@ -57,8 +67,11 @@ object RecommendationRules {
 
     data class Recommendation(val movie: Movie, val score: Double, val because: String?)
 
-    /** The user's taste for titles of [type] ("movie" or "series"), from the watch history. */
-    fun taste(history: List<WatchHistoryItem>, type: String, now: Long): Taste {
+    /**
+     * The user's taste for titles of [type] ("movie" or "series"), from the watch history, and
+     * what they don't like from the titles they marked "Not for me" ([disliked]).
+     */
+    fun taste(history: List<WatchHistoryItem>, type: String, now: Long, disliked: List<DislikedTitle> = emptyList()): Taste {
         val genres = HashMap<String, Double>()
         val countries = HashMap<String, Double>()
         val genreIds = HashMap<String, Int>()
@@ -89,7 +102,22 @@ object RecommendationRules {
                 ) to weight
             }
         }
-        return Taste(normalized(genres), normalized(countries), genreIds, sources)
+        val avoidGenres = HashMap<String, Double>()
+        val avoidCountries = HashMap<String, Double>()
+        var dislikes = 0.0
+        for (title in disliked) {
+            val weight = if (title.type == type) 1.0 else OTHER_TYPE_FACTOR
+            dislikes += weight
+            val titleGenres = title.genres.map { key(it) }.filter { it.isNotEmpty() }.distinct()
+            titleGenres.forEach { avoidGenres[it] = (avoidGenres[it] ?: 0.0) + weight / sqrt(titleGenres.size.toDouble()) }
+            val titleCountries = title.country.map { it.title.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+            titleCountries.forEach { avoidCountries[it] = (avoidCountries[it] ?: 0.0) + weight / titleCountries.size }
+        }
+        return Taste(
+            normalized(genres), normalized(countries), genreIds, sources,
+            normalized(avoidGenres), normalized(avoidCountries),
+            (dislikes / DISLIKES_FOR_FULL_PENALTY).coerceAtMost(1.0)
+        )
     }
 
     /**
@@ -127,13 +155,27 @@ object RecommendationRules {
         }
         val maxGenre = genreScores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
         val maxCountry = countryScores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        // Like the titles marked "Not for me": the more alike, the lower
+        val avoidGenreScores = pool.associate { movie ->
+            val keys = movie.genres.map { key(it) }.distinct()
+            movie.id to keys.sumOf { taste.avoidGenres[it] ?: 0.0 } / sqrt(max(keys.size, 1).toDouble())
+        }
+        val avoidCountryScores = pool.associate { movie ->
+            movie.id to movie.country.map { it.title.trim().lowercase() }.distinct().sumOf { taste.avoidCountries[it] ?: 0.0 }
+        }
+        val maxAvoidGenre = avoidGenreScores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        val maxAvoidCountry = avoidCountryScores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
 
         val base = pool.associate { movie ->
             val quality = ((movie.imdb - MIN_IMDB) / (TOP_IMDB - MIN_IMDB)).coerceIn(0.0, 1.0)
             val score = GENRE_SHARE * (genreScores[movie.id] ?: 0.0) / maxGenre +
                 COUNTRY_SHARE * (countryScores[movie.id] ?: 0.0) / maxCountry +
                 QUALITY_SHARE * quality +
-                (if (movie.id in vettedIds) VETTED_BONUS else 0.0)
+                (if (movie.id in vettedIds) VETTED_BONUS else 0.0) -
+                taste.avoidStrength * (
+                    DISLIKED_GENRE_SHARE * (avoidGenreScores[movie.id] ?: 0.0) / maxAvoidGenre +
+                        DISLIKED_COUNTRY_SHARE * (avoidCountryScores[movie.id] ?: 0.0) / maxAvoidCountry
+                    )
             movie.id to score
         }
 

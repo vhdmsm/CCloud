@@ -134,6 +134,8 @@ fun SettingsScreen(
     var showResetDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showClearWatchedEpisodesDialog by remember { mutableStateOf(false) }
+    var showClearNotForMeDialog by remember { mutableStateOf(false) }
+    var notForMeCount by remember { mutableStateOf(com.pira.ccloud.utils.NotForMe.load(context).size) }
     var latestVersionUrl by remember { mutableStateOf("") }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var watchedEpisodesCacheSize by remember { mutableStateOf(0L) }
@@ -849,6 +851,36 @@ fun SettingsScreen(
             }
         }
         
+        // "Not for me" titles: hidden from the lists, similar titles suggested less
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .optionFocusHighlight(shape = RoundedCornerShape(12.dp), includeChildren = false)
+                    .clickable { if (notForMeCount > 0) showClearNotForMeDialog = true },
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = tr("Not for Me"),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    Text(
+                        text = tr("%d titles hidden from the lists and suggestions", notForMeCount),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = tr("Long-press a poster to mark it. Tap here to show them all again."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        
         item {
             AnimatedVisibility(
                 visible = true,
@@ -1067,6 +1099,30 @@ fun SettingsScreen(
                 TextButton(
                     onClick = { showResetDialog = false }
                 ) {
+                    Text(tr("Cancel"))
+                }
+            }
+        )
+    }
+    
+    if (showClearNotForMeDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearNotForMeDialog = false },
+            title = { Text(text = tr("Not for Me")) },
+            text = { Text(tr("Show all the titles you marked Not for me again?")) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        com.pira.ccloud.utils.NotForMe.clear(context)
+                        notForMeCount = 0
+                        showClearNotForMeDialog = false
+                    }
+                ) {
+                    Text(tr("Show Again"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearNotForMeDialog = false }) {
                     Text(tr("Cancel"))
                 }
             }

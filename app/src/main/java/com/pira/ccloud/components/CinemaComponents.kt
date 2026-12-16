@@ -5,7 +5,16 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -129,7 +139,9 @@ fun PosterCard(
     imdb: Double,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showDetails: Boolean = true
+    showDetails: Boolean = true,
+    // A long press (held OK on the remote, or a long touch), e.g. to mark the title "Not for me"
+    onLongClick: (() -> Unit)? = null
 ) {
     Column(modifier = modifier) {
         Box(
@@ -139,7 +151,7 @@ fun PosterCard(
                 .focusHighlight(shape = PosterShape, focusedScale = 1.06f)
                 .clip(PosterShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable { onClick() }
+                .then(if (onLongClick != null) Modifier.longPressable(onClick, onLongClick) else Modifier.clickable { onClick() })
         ) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current).data(imageUrl).crossfade(true).build(),
@@ -343,6 +355,69 @@ fun FeaturedBanner(
     }
 }
 
+/**
+ * A click and a long click, by touch and by the remote: holding OK (the key repeats while held)
+ * is a long click, and letting go before that is a click. The remote's OK is handled here, so the
+ * click doesn't come after a long click.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.longPressable(onClick: () -> Unit, onLongClick: () -> Unit): Modifier = composed {
+    val held = remember { booleanArrayOf(false, false) } // [OK is down, the long click was made]
+    this
+        .onPreviewKeyEvent { event ->
+            if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) {
+                return@onPreviewKeyEvent false
+            }
+            when (event.type) {
+                KeyEventType.KeyDown -> {
+                    if (event.nativeKeyEvent.repeatCount == 0) {
+                        held[0] = true
+                        held[1] = false
+                    } else if (held[0] && !held[1]) {
+                        held[1] = true
+                        onLongClick()
+                    }
+                    true
+                }
+                KeyEventType.KeyUp -> {
+                    // An up without its down (e.g. OK pressed on the screen before) does nothing
+                    if (held[0] && !held[1]) onClick()
+                    held[0] = false
+                    held[1] = false
+                    true
+                }
+                else -> false
+            }
+        }
+        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+}
+
+/** Asks whether to hide [title] as "Not for me" (and suggest fewer titles like it). */
+@Composable
+fun NotForMeDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    // The remote's OK may still be held from the long press (it keeps repeating): the buttons take
+    // OK only after it was let go and pressed again, so the dialog doesn't answer itself
+    val armed = remember { booleanArrayOf(false) }
+    val waitForFreshPress = Modifier.onPreviewKeyEvent { event ->
+        if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) {
+            return@onPreviewKeyEvent false
+        }
+        if (!armed[0] && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) armed[0] = true
+        !armed[0]
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = tr("Not for me")) },
+        text = { Text(tr("Hide \"%s\" and show fewer titles like it?", title)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = waitForFreshPress) { Text(tr("Hide")) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = waitForFreshPress) { Text(tr("Cancel")) }
+        }
+    )
+}
+
 /** A title suggested in [RecommendedRow]. */
 data class SuggestedTitle(
     val key: String,
@@ -350,7 +425,8 @@ data class SuggestedTitle(
     val imageUrl: String,
     val year: Int,
     val imdb: Double,
-    val onOpen: () -> Unit
+    val onOpen: () -> Unit,
+    val onLongPress: (() -> Unit)? = null
 )
 
 /**
@@ -388,7 +464,8 @@ fun RecommendedRow(titles: List<SuggestedTitle>, likedGenres: List<String>, modi
                     year = item.year,
                     imdb = item.imdb,
                     modifier = Modifier.width(if (isTv) 120.dp else 104.dp),
-                    onClick = item.onOpen
+                    onClick = item.onOpen,
+                    onLongClick = item.onLongPress
                 )
             }
         }
