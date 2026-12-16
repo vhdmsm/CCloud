@@ -70,6 +70,7 @@ import com.pira.ccloud.components.GenreFilterSection
 import com.pira.ccloud.components.CinemaHeader
 import com.pira.ccloud.components.ContinueWatchingRow
 import com.pira.ccloud.components.FeaturedBanner
+import com.pira.ccloud.components.NotForMeDialog
 import com.pira.ccloud.components.RecommendedRow
 import com.pira.ccloud.components.SuggestedTitle
 import com.pira.ccloud.components.PosterCard
@@ -110,6 +111,19 @@ fun MoviesScreen(
         }
         // Read again each time the screen shows: a title just watched changes them
         viewModel.updateRecommendations(screenContext)
+    }
+    
+    // The title held down on, asked about as "Not for me"
+    var notForMe by remember { mutableStateOf<Movie?>(null) }
+    notForMe?.let { item ->
+        NotForMeDialog(
+            title = item.title,
+            onConfirm = {
+                viewModel.markNotForMe(screenContext, item)
+                notForMe = null
+            },
+            onDismiss = { notForMe = null }
+        )
     }
     
     Column(modifier = Modifier.fillMaxSize()) {
@@ -165,7 +179,8 @@ fun MoviesScreen(
             }
             else -> {
                 MovieGrid(
-                    movies = movies,
+                    // Titles marked "Not for me" are hidden
+                    movies = movies.filter { it.id !in viewModel.notForMeIds },
                     isLoading = isLoading,
                     isLoadingMore = isLoadingMore,
                     errorMessage = errorMessage,
@@ -174,7 +189,8 @@ fun MoviesScreen(
                     onLoadMore = { viewModel.loadMoreMovies() },
                     navController = navController,
                     recommended = viewModel.recommendations.map { it.movie to it.because },
-                    likedGenres = viewModel.recommendationGenres
+                    likedGenres = viewModel.recommendationGenres,
+                    onLongPress = { notForMe = it }
                 )
             }
         }
@@ -318,7 +334,9 @@ fun MovieGrid(
     navController: NavController? = null,
     // Suggested from the Seen history (with the watched title each is like), the best first
     recommended: List<Pair<Movie, String?>> = emptyList(),
-    likedGenres: List<String> = emptyList()
+    likedGenres: List<String> = emptyList(),
+    // A poster held down on (to mark it "Not for me")
+    onLongPress: ((Movie) -> Unit)? = null
 ) {
     val moviesList = movies.toList()
     val context = LocalContext.current
@@ -371,7 +389,8 @@ fun MovieGrid(
                             imageUrl = item.image,
                             year = item.year,
                             imdb = item.imdb,
-                            onOpen = { openItem(item) }
+                            onOpen = { openItem(item) },
+                            onLongPress = onLongPress?.let { { it(item) } }
                         )
                     },
                     likedGenres = likedGenres
@@ -389,7 +408,8 @@ fun MovieGrid(
                     .then(if (index == focusTarget) Modifier.focusRequester(itemFocus) else Modifier)
                     .onFocusChanged { if (it.hasFocus) focusedIndex = index },
                 movie = entry,
-                onClick = { openItem(entry) }
+                onClick = { openItem(entry) },
+                onLongClick = onLongPress?.let { { it(entry) } }
             )
             
             // Load more when we're near the end of the list (asked again when a load ends, as a
@@ -466,7 +486,8 @@ fun ModernCircularProgressIndicator() {
 fun MovieItem(
     movie: Movie,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     PosterCard(
         title = movie.title,
@@ -474,7 +495,8 @@ fun MovieItem(
         year = movie.year,
         imdb = movie.imdb,
         onClick = onClick,
-        modifier = modifier
+        modifier = modifier,
+        onLongClick = onLongClick
     )
 }
 

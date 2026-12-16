@@ -69,6 +69,7 @@ import com.pira.ccloud.components.GenreFilterSection
 import com.pira.ccloud.components.CinemaHeader
 import com.pira.ccloud.components.ContinueWatchingRow
 import com.pira.ccloud.components.FeaturedBanner
+import com.pira.ccloud.components.NotForMeDialog
 import com.pira.ccloud.components.RecommendedRow
 import com.pira.ccloud.components.SuggestedTitle
 import com.pira.ccloud.components.PosterCard
@@ -109,6 +110,19 @@ fun SeriesScreen(
         }
         // Read again each time the screen shows: a series just watched changes them
         viewModel.updateRecommendations(screenContext)
+    }
+    
+    // The title held down on, asked about as "Not for me"
+    var notForMe by remember { mutableStateOf<Series?>(null) }
+    notForMe?.let { item ->
+        NotForMeDialog(
+            title = item.title,
+            onConfirm = {
+                viewModel.markNotForMe(screenContext, item)
+                notForMe = null
+            },
+            onDismiss = { notForMe = null }
+        )
     }
     
     Column(modifier = Modifier.fillMaxSize()) {
@@ -165,7 +179,8 @@ fun SeriesScreen(
             }
             else -> {
                 SeriesGrid(
-                    series = series,
+                    // Titles marked "Not for me" are hidden
+                    series = series.filter { it.id !in viewModel.notForMeIds },
                     isLoading = isLoading,
                     isLoadingMore = isLoadingMore,
                     errorMessage = errorMessage,
@@ -174,7 +189,8 @@ fun SeriesScreen(
                     onLoadMore = { viewModel.loadMoreSeries() },
                     navController = navController,
                     recommended = viewModel.recommendations,
-                    likedGenres = viewModel.recommendationGenres
+                    likedGenres = viewModel.recommendationGenres,
+                    onLongPress = { notForMe = it }
                 )
             }
         }
@@ -318,7 +334,9 @@ fun SeriesGrid(
     navController: NavController? = null,
     // Suggested from the Seen history (with the watched title each is like), the best first
     recommended: List<Pair<Series, String?>> = emptyList(),
-    likedGenres: List<String> = emptyList()
+    likedGenres: List<String> = emptyList(),
+    // A poster held down on (to mark it "Not for me")
+    onLongPress: ((Series) -> Unit)? = null
 ) {
     val seriesList = series.toList()
     val context = LocalContext.current
@@ -371,7 +389,8 @@ fun SeriesGrid(
                             imageUrl = item.image,
                             year = item.year,
                             imdb = item.imdb,
-                            onOpen = { openItem(item) }
+                            onOpen = { openItem(item) },
+                            onLongPress = onLongPress?.let { { it(item) } }
                         )
                     },
                     likedGenres = likedGenres
@@ -389,7 +408,8 @@ fun SeriesGrid(
                     .then(if (index == focusTarget) Modifier.focusRequester(itemFocus) else Modifier)
                     .onFocusChanged { if (it.hasFocus) focusedIndex = index },
                 series = entry,
-                onClick = { openItem(entry) }
+                onClick = { openItem(entry) },
+                onLongClick = onLongPress?.let { { it(entry) } }
             )
             
             // Load more when we're near the end of the list (asked again when a load ends, as a
@@ -466,7 +486,8 @@ fun ModernCircularProgressIndicatorSeries() {
 fun SeriesItem(
     series: Series,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     PosterCard(
         title = series.title,
@@ -474,7 +495,8 @@ fun SeriesItem(
         year = series.year,
         imdb = series.imdb,
         onClick = onClick,
-        modifier = modifier
+        modifier = modifier,
+        onLongClick = onLongClick
     )
 }
 

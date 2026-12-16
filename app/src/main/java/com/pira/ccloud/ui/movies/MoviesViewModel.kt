@@ -19,7 +19,9 @@ import com.pira.ccloud.data.repository.RecommendationRepository
 import com.pira.ccloud.data.repository.WatchmodeClient
 import com.pira.ccloud.utils.LanguageUtils
 import com.pira.ccloud.utils.RecommendationRules
+import com.pira.ccloud.utils.NotForMe
 import com.pira.ccloud.utils.WatchHistory
+import com.pira.ccloud.utils.toDisliked
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,6 +66,10 @@ class MoviesViewModel : ViewModel() {
         private set
     
     private var recommendationJob: Job? = null
+    
+    // Titles marked "Not for me": hidden from the list and the suggestions
+    var notForMeIds by mutableStateOf<Set<Int>>(emptySet())
+        private set
     
     var movies by mutableStateOf<List<Movie>>(emptyList())
         private set
@@ -126,13 +132,19 @@ class MoviesViewModel : ViewModel() {
     }
     
     // Called when the screen shows, so a title just watched changes the suggestions
-    fun updateRecommendations(context: Context) {
+    fun updateRecommendations(context: Context, restart: Boolean = false) {
         val appContext = context.applicationContext
-        if (recommendationJob?.isActive == true) return
+        if (recommendationJob?.isActive == true) {
+            if (!restart) return
+            recommendationJob?.cancel()
+        }
         recommendationJob = viewModelScope.launch {
             try {
-                val history = withContext(Dispatchers.IO) { WatchHistory.load(appContext) }
-                val result = recommendationRepository.recommend(history)
+                val (history, disliked) = withContext(Dispatchers.IO) {
+                    WatchHistory.load(appContext) to NotForMe.load(appContext)
+                }
+                notForMeIds = disliked.filter { it.type == "movie" }.map { it.id }.toSet()
+                val result = recommendationRepository.recommend(history, disliked)
                 recommendations = result.items
                 recommendationGenres = result.topGenres
             } catch (e: CancellationException) {
@@ -140,6 +152,17 @@ class MoviesViewModel : ViewModel() {
             } catch (e: Exception) {
                 // Only suggestions: the list works without them
             }
+        }
+    }
+    
+    /** Hides [item] from the list and suggests titles like it less. */
+    fun markNotForMe(context: Context, item: Movie) {
+        val appContext = context.applicationContext
+        notForMeIds = notForMeIds + item.id
+        recommendations = recommendations.filterNot { it.movie.id == item.id }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { NotForMe.add(appContext, item.toDisliked()) }
+            updateRecommendations(appContext, restart = true)
         }
     }
     

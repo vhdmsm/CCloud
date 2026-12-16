@@ -120,4 +120,40 @@ class RecommendationRulesTest {
         assertEquals(listOf(2, 1), taste.topGenreIds(3))
         assertFalse(taste.isEmpty)
     }
+
+    private fun disliked(id: Int, vararg genres: Genre, country: Country = usa, type: String = "movie") =
+        DislikedTitle(id, type, "Disliked $id", genres.toList(), listOf(country), now)
+
+    @Test
+    fun dislikedGenresAreSuggestedLess() {
+        val history = listOf(seen(10, drama, horror), seen(11, drama, horror))
+        val candidates = listOf(movie(1, 8.0, horror), movie(2, 8.0, drama))
+        val before = RecommendationRules.recommend(candidates, RecommendationRules.taste(history, "movie", now), emptySet())
+        val dislikes = (20..22).map { disliked(it, horror) }
+        val taste = RecommendationRules.taste(history, "movie", now, dislikes)
+        val after = RecommendationRules.recommend(candidates, taste, emptySet())
+        assertEquals(2, after.first().movie.id)
+        assertTrue(after.single { it.movie.id == 1 }.score < before.single { it.movie.id == 1 }.score)
+    }
+
+    @Test
+    fun oneDislikeCountsLessThanSeveral() {
+        val history = listOf(seen(10, drama), seen(11, horror))
+        val one = RecommendationRules.taste(history, "movie", now, listOf(disliked(20, horror)))
+        val three = RecommendationRules.taste(history, "movie", now, (20..22).map { disliked(it, horror) })
+        assertTrue(one.avoidStrength < three.avoidStrength)
+        assertEquals(1.0, three.avoidStrength, 1e-9)
+    }
+
+    @Test
+    fun dislikedCountriesAreSuggestedLess() {
+        val history = listOf(seen(10, drama, country = usa), seen(11, drama, country = korea))
+        val taste = RecommendationRules.taste(history, "movie", now, (20..22).map { disliked(it, comedy, country = korea) })
+        val picks = RecommendationRules.recommend(
+            listOf(movie(1, 8.0, drama, country = korea), movie(2, 8.0, drama, country = usa)),
+            taste,
+            emptySet()
+        ).map { it.movie.id }
+        assertEquals(listOf(2, 1), picks)
+    }
 }

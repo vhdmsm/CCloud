@@ -2,6 +2,7 @@ package com.pira.ccloud.data.repository
 
 import com.pira.ccloud.data.model.Movie
 import com.pira.ccloud.data.model.WatchHistoryItem
+import com.pira.ccloud.utils.DislikedTitle
 import com.pira.ccloud.utils.RecommendationRules
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -39,8 +40,12 @@ class RecommendationRepository(
     private var poolGenres: Set<Int> = emptySet()
     private var poolReadAt = 0L
 
-    suspend fun recommend(history: List<WatchHistoryItem>, now: Long = System.currentTimeMillis()): Result {
-        val taste = RecommendationRules.taste(history, type, now)
+    suspend fun recommend(
+        history: List<WatchHistoryItem>,
+        disliked: List<DislikedTitle> = emptyList(),
+        now: Long = System.currentTimeMillis()
+    ): Result {
+        val taste = RecommendationRules.taste(history, type, now, disliked)
         if (taste.isEmpty) return Result(emptyList(), emptyList())
         val genreIds = taste.topGenreIds(FAVOURITE_GENRES)
         // Read again when old, or when the favourite genres changed
@@ -48,7 +53,9 @@ class RecommendationRepository(
             readPool(genreIds)
             poolReadAt = now
         }
-        val watchedIds = history.filter { it.item.type == type }.map { it.item.id }.toSet()
+        // Titles watched or marked "Not for me" aren't suggested
+        val watchedIds = history.filter { it.item.type == type }.map { it.item.id }.toSet() +
+            disliked.filter { it.type == type }.map { it.id }
         val items = RecommendationRules.recommend(pool, taste, watchedIds, vettedIds)
         return Result(items, RecommendationRules.topGenreNames(taste, 3))
     }
