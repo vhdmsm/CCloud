@@ -155,6 +155,13 @@ class RankedMovieRepository(
         // takes the two newest years while credits last. A page that runs into an older year is
         // read again for the rest.
         val yearsInBatch = if (handledIds.isEmpty() && mayMergeRecentYears()) 2 else 1
+        // The first load of the quality sorts also takes the best rated titles of any year (the
+        // server's IMDB list), so the strongest movies lead the list instead of only this year's
+        var bestOfAllYears = if (handledIds.isEmpty() && takesBestOfAllYears(filterType)) {
+            bestRatedOfAllYears(genreId, filterType, seen)
+        } else {
+            emptyList()
+        }
         // Pages are read a few ahead, in parallel; a failed page only matters if it's needed
         supervisorScope {
             val pages = HashMap<Int, Deferred<List<Movie>>>()
@@ -198,6 +205,8 @@ class RankedMovieRepository(
                     currentPage++
                 }
                 currentPage = lastPage + 1
+                candidates += bestOfAllYears
+                bestOfAllYears = emptyList()
                 if (candidates.isEmpty()) continue
                 yearsRanked++
                 val before = ranked.toList()
@@ -212,6 +221,34 @@ class RankedMovieRepository(
             pages.values.forEach { it.cancel() }
         }
         return result(ranked, null)
+    }
+
+    // Movies' Best Overall and Top Rated start with the best rated titles of every year
+    private fun takesBestOfAllYears(filterType: FilterType) =
+        !series && (filterType == FilterType.BEST_OVERALL || filterType == FilterType.TOP_RATED)
+
+    /**
+     * The top of the server's IMDB list (any year) rated at least [MovieRanking.ALL_YEARS_MIN_IMDB],
+     * not handled yet; they're marked handled, so the newest-first loads don't take them again.
+     * A failed read only leaves them out.
+     */
+    private suspend fun bestRatedOfAllYears(genreId: Int, filterType: FilterType, seen: MutableSet<Int>): List<Movie> {
+        val limit = minYear()
+        val pages = try {
+            coroutineScope {
+                (0 until ALL_YEARS_PAGES).map { async { fetchWithRetry(it, genreId, FilterType.BY_IMDB) } }.awaitAll()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("best rated list failed: $e")
+            return emptyList()
+        }
+        return pages.flatten()
+            .filter { it.imdb >= MovieRanking.ALL_YEARS_MIN_IMDB && (limit == null || it.year >= limit) }
+            .filter { it.id !in seen && isWanted(it) && MovieRanking.isCandidate(it, filterType) }
+            .distinctBy { it.id }
+            .onEach { seen += it.id }
     }
 
     // Series Best Overall is ranked across start years (the year is part of the score), not one year at a time
@@ -552,6 +589,8 @@ class RankedMovieRepository(
         const val UPDATE_INTERVAL_MS = 1_000L
         // The site answers in 1.5 to 2 s a page whatever the number asked for at once
         const val PAGES_READ_AHEAD = 6
+        // Pages of the server's IMDB list read for the best titles of all years (first load only)
+        const val ALL_YEARS_PAGES = 3
         const val PAGE_RETRIES = 2
         const val PAGE_RETRY_DELAY_MS = 1_000L
         // Series Best Overall: series that get data in one load, server pages read at a time, and
@@ -574,6 +613,16 @@ object MovieRanking {
     private const val PRIOR_RATING = 6.0
     // IMDb votes at which the score counts half and the average the other half
     private const val RATING_VOTES_PRIOR = 10_000.0
+    // How far the site's IMDB score is trusted for a title with no data yet (no OMDb votes, no
+    // Watchmode data). It was 0, so such a title scored like a 6.0: in test mode (20 titles a day)
+    // most of the list has no data, and its 8+ movies sank below anything with data
+    private const val SITE_RATING_CONFIDENCE = 0.75
+    // Popularity and actors' fame (0..1) assumed for a title Watchmode hasn't been asked about yet:
+    // about a typical listed movie's, so missing data neither lifts nor buries it
+    const val TYPICAL_POPULARITY = 0.35
+    const val TYPICAL_ACTORS = 0.35
+    // The quality sorts' first load also takes titles of any year rated at least this
+    const val ALL_YEARS_MIN_IMDB = 7.5
 
     // Indian movies and series are left out of the ranked sorts, by the server's country or genre
     // (Turkish ones are shown again since 2.3.2)
@@ -666,14 +715,14 @@ object MovieRanking {
 
     /**
      * 0..1: how far the IMDB score can be trusted. From the number of IMDb votes when OMDb gave it
-     * (10,000 votes -> 0.5, 100,000 -> 0.91), else from how well known Watchmode says the movie is;
-     * none for a series IMDb has no rating for yet.
+     * (10,000 votes -> 0.5, 100,000 -> 0.91), else from how well known Watchmode says the movie is,
+     * else 0.75 for the site's score (no data yet); none for a series IMDb has no rating for yet.
      */
     fun ratingConfidence(facts: RankedMovieRepository.MovieFacts): Double {
         if (facts.unrated) return 0.0
         val votes = facts.rating?.votes ?: 0
         if (votes > 0) return votes / (votes + RATING_VOTES_PRIOR)
-        return facts.info?.ratingConfidence ?: 0.0
+        return facts.info?.ratingConfidence ?: SITE_RATING_CONFIDENCE
     }
 
     /** OMDb's awards when it names any, else the ones in the description, else OMDb's "none". */
@@ -719,8 +768,8 @@ object MovieRanking {
 
     /**
      * 0..1 mix of rating (IMDB, 55%), awards (10%), popularity (20%) and cast (15%).
-     * Missing parts count as zero. The release year isn't weighed: the list is read one year at a
-     * time, so the movies ranked together are from the same year already.
+     * Missing awards count as zero; popularity and actors not known yet count as a typical title's.
+     * The release year isn't weighed: the best rated movies of every year are meant to lead.
      *
      * Recent movies (this year's and last year's, which are ranked together) haven't had time to win
      * all their awards, so the awards' share is spread evenly over the other three, and awards they
@@ -796,8 +845,9 @@ object MovieRanking {
     fun bestOverallParts(facts: RankedMovieRepository.MovieFacts, currentYear: Int, spreadAwards: Boolean = true): BestOverallParts {
         val info = facts.info
         val rating = ratingScore(facts)
-        val popularity = info?.popularity ?: 0.0
-        val actors = info?.castPopularity ?: 0.0
+        // Not known yet: a typical title's, not zero
+        val popularity = info?.popularity ?: TYPICAL_POPULARITY
+        val actors = info?.castPopularity ?: TYPICAL_ACTORS
         val withAwards = BestOverallParts(
             rating = RATING_WEIGHT * rating,
             awards = AWARDS_WEIGHT * (facts.awards?.let { awardsScore(it) } ?: 0.0),

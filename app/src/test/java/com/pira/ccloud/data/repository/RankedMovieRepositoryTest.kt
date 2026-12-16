@@ -130,6 +130,47 @@ class RankedMovieRepositoryTest {
     }
 
     @Test
+    fun bestOverallStartsWithTheBestRatedMoviesOfEveryYear() = runBlocking {
+        // Newest first: this year's movies are average; the server's IMDB list has older classics
+        val byYear = listOf(
+            (1..4).map { movie(it, 2026).copy(imdb = 6.8) },
+            (5..6).map { movie(it, 2025).copy(imdb = 6.6) } + listOf(movie(30, 2025).copy(imdb = 8.1))
+        )
+        val byImdb = listOf(
+            listOf(movie(20, 2008).copy(imdb = 9.0), movie(21, 1994).copy(imdb = 8.8), movie(30, 2025).copy(imdb = 8.1)),
+            // Below the all-years minimum: left to its own year
+            listOf(movie(22, 2015).copy(imdb = 7.2))
+        )
+        val readImdb = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
+        val repo = RankedMovieRepository(
+            fetchPage = { page, _, filterType ->
+                if (filterType == FilterType.BY_IMDB) {
+                    readImdb += page
+                    byImdb.getOrElse(page) { emptyList() }
+                } else {
+                    byYear.getOrElse(page) { emptyList() }
+                }
+            },
+            mayMergeRecentYears = { false },
+            lookUpFacts = { movie, _, _ -> RankedMovieRepository.MovieFacts(movie, null, null) }
+        )
+        val first = repo.getRankedMovies(0, 0, FilterType.BEST_OVERALL, emptySet())
+        val order = first.movies.map { it.id }
+        // The classics lead, then this year's
+        assertEquals(listOf(20, 21), order.take(2))
+        assertEquals(setOf(20, 21, 30, 1, 2, 3, 4), order.toSet())
+        assertTrue(readImdb.isNotEmpty())
+        // They aren't shown again with their own year, and the IMDB list isn't read again
+        readImdb.clear()
+        val second = repo.getRankedMovies(first.lastPage + 1, 0, FilterType.BEST_OVERALL, first.handledIds)
+        assertEquals(setOf(5, 6), second.movies.map { it.id }.toSet())
+        assertTrue(readImdb.isEmpty())
+        // Other sorts keep to the newest-first list
+        val popular = repo.getRankedMovies(0, 0, FilterType.NEWEST, emptySet())
+        assertTrue(popular.movies.none { it.id == 20 })
+    }
+
+    @Test
     fun ranksSeriesAcrossStartYearsWithTheStartYearWeighedIn() = runBlocking {
         val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
         // Newest first, as the server lists them: weak shows from this year, a strong one from last

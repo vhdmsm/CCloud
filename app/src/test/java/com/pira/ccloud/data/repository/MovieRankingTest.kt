@@ -118,6 +118,20 @@ class MovieRankingTest {
     }
 
     @Test
+    fun aStrongMovieWithoutDataYetIsntBuriedBelowWeakerOnesWithData() {
+        // Test mode gives data to 20 titles a day: most of the list has none yet
+        val noData = MovieFacts(movie(1, 8.5, currentYear - 2), null, null)
+        val weakWithData = MovieFacts(movie(2, 6.5, currentYear - 2), info(popularity = 99.0, relevance = 99.0, cast = 0.5), null)
+        assertEquals(listOf(1, 2), ranked(FilterType.BEST_OVERALL, noData, weakWithData))
+        assertEquals(listOf(1, 2), ranked(FilterType.TOP_RATED, noData, weakWithData))
+        // The site's score is trusted fairly, not counted as an average 6.0
+        assertTrue(MovieRanking.ratingConfidence(noData) > 0.5)
+        // But a well-known strong movie with data still beats it
+        val strongWithData = MovieFacts(movie(3, 8.4, currentYear - 2), info(popularity = 99.9, relevance = 99.9, cast = 0.7), null, OmdbClient.Rating(8.4, 500_000))
+        assertEquals(listOf(3, 1), ranked(FilterType.BEST_OVERALL, noData, strongWithData))
+    }
+
+    @Test
     fun leavesOutIndianMoviesButKeepsTurkishOnes() {
         for (country in listOf("India", "هند")) {
             assertFalse(country, MovieRanking.isCandidate(movie(1, 8.0, 2024, country), FilterType.BEST_OVERALL))
