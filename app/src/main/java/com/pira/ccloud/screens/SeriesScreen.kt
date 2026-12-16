@@ -69,6 +69,8 @@ import com.pira.ccloud.components.GenreFilterSection
 import com.pira.ccloud.components.CinemaHeader
 import com.pira.ccloud.components.ContinueWatchingRow
 import com.pira.ccloud.components.FeaturedBanner
+import com.pira.ccloud.components.RecommendedRow
+import com.pira.ccloud.components.SuggestedTitle
 import com.pira.ccloud.components.PosterCard
 import com.pira.ccloud.components.PosterPlaceholder
 import com.pira.ccloud.components.PosterPlaceholderBanner
@@ -100,10 +102,13 @@ fun SeriesScreen(
     val selectedGenreId = viewModel.selectedGenreId
     val selectedFilterType = viewModel.selectedFilterType
     
+    val screenContext = LocalContext.current
     LaunchedEffect(Unit) {
         if (series.isEmpty()) {
             viewModel.loadSeries()
         }
+        // Read again each time the screen shows: a series just watched changes them
+        viewModel.updateRecommendations(screenContext)
     }
     
     Column(modifier = Modifier.fillMaxSize()) {
@@ -167,7 +172,9 @@ fun SeriesScreen(
                     onRetry = { viewModel.retry() },
                     onRefresh = { viewModel.refresh() },
                     onLoadMore = { viewModel.loadMoreSeries() },
-                    navController = navController
+                    navController = navController,
+                    recommended = viewModel.recommendations,
+                    likedGenres = viewModel.recommendationGenres
                 )
             }
         }
@@ -308,7 +315,10 @@ fun SeriesGrid(
     onRetry: () -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
-    navController: NavController? = null
+    navController: NavController? = null,
+    // Suggested from the Seen history (with the watched title each is like), the best first
+    recommended: List<Pair<Series, String?>> = emptyList(),
+    likedGenres: List<String> = emptyList()
 ) {
     val seriesList = series.toList()
     val context = LocalContext.current
@@ -336,18 +346,36 @@ fun SeriesGrid(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }, contentType = "featured") {
-            seriesList.firstOrNull()?.let { featured ->
+            // The best suggestion for the user, else the top of the list
+            val topPick = recommended.firstOrNull()
+            (topPick?.first ?: seriesList.firstOrNull())?.let { featured ->
                 FeaturedBanner(
                     title = featured.title,
                     coverUrl = featured.cover.ifBlank { featured.image },
                     year = featured.year,
                     genres = featured.genres.map { it.title },
-                    onOpen = { openItem(featured) }
+                    onOpen = { openItem(featured) },
+                    label = topPick?.let { pick ->
+                        pick.second?.let { tr("Because you watched %s", it) } ?: tr("Top pick for you")
+                    }
                 )
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
             Column {
+                RecommendedRow(
+                    titles = recommended.drop(1).map { (item, _) ->
+                        SuggestedTitle(
+                            key = "series:${item.id}",
+                            title = item.title,
+                            imageUrl = item.image,
+                            year = item.year,
+                            imdb = item.imdb,
+                            onOpen = { openItem(item) }
+                        )
+                    },
+                    likedGenres = likedGenres
+                )
                 ContinueWatchingRow(type = "series", navController = navController)
                 SectionTitle(
                     text = tr("All Series"),

@@ -15,8 +15,14 @@ import com.pira.ccloud.data.repository.MovieRanking
 import com.pira.ccloud.data.repository.MovieRepository
 import com.pira.ccloud.data.repository.RankedListStore
 import com.pira.ccloud.data.repository.RankedMovieRepository
+import com.pira.ccloud.data.repository.RecommendationRepository
 import com.pira.ccloud.data.repository.WatchmodeClient
 import com.pira.ccloud.utils.LanguageUtils
+import com.pira.ccloud.utils.RecommendationRules
+import com.pira.ccloud.utils.WatchHistory
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -26,6 +32,10 @@ class MoviesViewModel : ViewModel() {
         // After this, the site's newest-first list kept for the ranked sorts is read again in the
         // background (the kept one shows meanwhile)
         private const val SITE_LIST_MAX_AGE_MS = 60L * 60 * 1000
+        // The site's best rated lists read for the suggestions are read again after this
+        private const val BEST_RATED_MAX_AGE_MS = 24L * 60 * 60 * 1000
+        // Ranked lists whose top titles are suggested too
+        private val VETTED_SORTS = listOf(FilterType.BEST_OVERALL, FilterType.TOP_RATED, FilterType.MOST_AWARDED, FilterType.TOP_PICKS)
     }
 
     private val repository = MovieRepository()
@@ -38,6 +48,22 @@ class MoviesViewModel : ViewModel() {
         }
     })
     private val genreRepository = GenreRepository()
+    private val recommendationRepository = RecommendationRepository(
+        type = "movie",
+        fetchPage = { page, genreId -> repository.getMoviesCached(page, genreId, FilterType.BY_IMDB, BEST_RATED_MAX_AGE_MS) },
+        savedLists = { VETTED_SORTS.flatMap { RankedListStore.movies("${it.name}-0")?.movies.orEmpty() } },
+        isWanted = { MovieRanking.isCandidate(it, FilterType.TOP_PICKS) }
+    )
+    
+    // Suggested for the user from their Seen history, shown above the list (empty without history)
+    var recommendations by mutableStateOf<List<RecommendationRules.Recommendation>>(emptyList())
+        private set
+    
+    // The genres the user likes most, named under the suggestions
+    var recommendationGenres by mutableStateOf<List<String>>(emptyList())
+        private set
+    
+    private var recommendationJob: Job? = null
     
     var movies by mutableStateOf<List<Movie>>(emptyList())
         private set
@@ -97,6 +123,24 @@ class MoviesViewModel : ViewModel() {
         loadMovies()
         // How much of the month's Watchmode credits is left, shown under the ranked sorts (no credits used)
         if (WatchmodeClient.isConfigured) viewModelScope.launch { WatchmodeClient.refreshQuotas() }
+    }
+    
+    // Called when the screen shows, so a title just watched changes the suggestions
+    fun updateRecommendations(context: Context) {
+        val appContext = context.applicationContext
+        if (recommendationJob?.isActive == true) return
+        recommendationJob = viewModelScope.launch {
+            try {
+                val history = withContext(Dispatchers.IO) { WatchHistory.load(appContext) }
+                val result = recommendationRepository.recommend(history)
+                recommendations = result.items
+                recommendationGenres = result.topGenres
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Only suggestions: the list works without them
+            }
+        }
     }
     
     fun loadGenres() {

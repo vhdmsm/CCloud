@@ -1,0 +1,123 @@
+package com.pira.ccloud.utils
+
+import com.pira.ccloud.data.model.Country
+import com.pira.ccloud.data.model.FavoriteItem
+import com.pira.ccloud.data.model.Genre
+import com.pira.ccloud.data.model.Movie
+import com.pira.ccloud.data.model.WatchHistoryItem
+import com.pira.ccloud.data.model.WatchStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RecommendationRulesTest {
+    private val drama = Genre(1, "Drama")
+    private val crime = Genre(2, "Crime")
+    private val comedy = Genre(3, "Comedy")
+    private val horror = Genre(4, "Horror")
+    private val scifi = Genre(5, "Sci-Fi")
+    private val usa = Country(1, "USA", "")
+    private val korea = Country(2, "Korea", "")
+    private val now = 1_000_000_000_000L
+
+    private fun seen(id: Int, vararg genres: Genre, type: String = "movie", status: WatchStatus = WatchStatus.SEEN, country: Country = usa) =
+        WatchHistoryItem(
+            item = FavoriteItem(
+                id = id, type = type, title = "Seen $id", description = "", year = 2020, imdb = 8.0, rating = 0.0,
+                duration = null, image = "", cover = "", genres = genres.toList(), country = listOf(country)
+            ),
+            status = status,
+            updatedAt = now
+        )
+
+    private fun movie(id: Int, imdb: Double, vararg genres: Genre, country: Country = usa) = Movie(
+        id = id, type = "movie", title = "Movie $id", description = "", year = 2015, imdb = imdb, rating = 0.0,
+        duration = null, image = "", cover = "", genres = genres.toList(), sources = emptyList(), country = listOf(country)
+    )
+
+    @Test
+    fun noHistoryMeansNoSuggestions() {
+        val taste = RecommendationRules.taste(emptyList(), "movie", now)
+        assertTrue(taste.isEmpty)
+        assertTrue(RecommendationRules.recommend(listOf(movie(1, 9.0, drama)), taste, emptySet()).isEmpty())
+    }
+
+    @Test
+    fun suggestsStrongTitlesOfLikedGenresThatWereNotWatched() {
+        val history = listOf(seen(10, crime, drama), seen(11, crime), seen(12, drama))
+        val taste = RecommendationRules.taste(history, "movie", now)
+        val picks = RecommendationRules.recommend(
+            listOf(
+                movie(1, 8.8, crime, drama),
+                movie(2, 9.2, comedy), // no liked genre
+                movie(3, 6.5, crime), // too weak
+                movie(10, 9.5, crime), // already seen
+                movie(4, 7.6, drama)
+            ),
+            taste,
+            watchedIds = setOf(10, 11, 12)
+        ).map { it.movie.id }
+        assertEquals(listOf(1, 4), picks)
+    }
+
+    @Test
+    fun likedGenresBeatAHigherRatingInAnotherGenre() {
+        val history = listOf(seen(10, horror), seen(11, horror), seen(12, drama))
+        val taste = RecommendationRules.taste(history, "movie", now)
+        val picks = RecommendationRules.recommend(
+            listOf(movie(1, 8.9, drama), movie(2, 7.8, horror)),
+            taste,
+            emptySet()
+        ).map { it.movie.id }
+        assertEquals(listOf(2, 1), picks)
+    }
+
+    @Test
+    fun seriesTasteCountsLessForMovies() {
+        val history = listOf(seen(10, scifi, type = "series"), seen(11, comedy))
+        val taste = RecommendationRules.taste(history, "movie", now)
+        assertTrue(taste.genres.getValue("Comedy") > taste.genres.getValue("Sci-Fi"))
+        // Only titles of the same kind explain a suggestion
+        val pick = RecommendationRules.recommend(listOf(movie(1, 8.0, comedy)), taste, emptySet()).single()
+        assertEquals("Seen 11", pick.because)
+    }
+
+    @Test
+    fun recentHistoryCountsMore() {
+        val year = 365L * 24 * 60 * 60 * 1000
+        val history = listOf(seen(10, comedy).copy(updatedAt = now - 2 * year), seen(11, horror))
+        val taste = RecommendationRules.taste(history, "movie", now)
+        assertTrue(taste.genres.getValue("Horror") > taste.genres.getValue("Comedy"))
+    }
+
+    @Test
+    fun theRowMixesGenres() {
+        val history = listOf(seen(10, crime), seen(11, crime), seen(12, scifi))
+        val taste = RecommendationRules.taste(history, "movie", now)
+        val crimes = (1..6).map { movie(it, 8.0, crime) }
+        val picks = RecommendationRules.recommend(crimes + movie(50, 8.0, scifi), taste, emptySet(), limit = 4)
+            .map { it.movie.id }
+        assertTrue(50 in picks)
+    }
+
+    @Test
+    fun theUsersCountriesCount() {
+        val history = listOf(seen(10, drama, country = korea), seen(11, drama, country = korea))
+        val taste = RecommendationRules.taste(history, "movie", now)
+        val picks = RecommendationRules.recommend(
+            listOf(movie(1, 8.0, drama, country = usa), movie(2, 8.0, drama, country = korea)),
+            taste,
+            emptySet()
+        ).map { it.movie.id }
+        assertEquals(listOf(2, 1), picks)
+    }
+
+    @Test
+    fun favouriteGenreIdsComeMostLikedFirst() {
+        val history = listOf(seen(10, crime), seen(11, crime, drama))
+        val taste = RecommendationRules.taste(history, "movie", now)
+        assertEquals(listOf(2, 1), taste.topGenreIds(3))
+        assertFalse(taste.isEmpty)
+    }
+}
