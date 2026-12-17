@@ -46,18 +46,33 @@ class RecommendationRepository(
             private const val DIRECTOR_WEIGHT = 1.5
             private const val LEAD_ACTORS = 3
 
-            // A title without data can't lead: its estimate (from the site's IMDb score) counts this much
-            private const val NO_DATA_FACTOR = 0.6
 
             /**
-             * The quality of a title from its Best Overall data, scored by [score]; without any data,
-             * an estimate from the site's IMDb score. Null when Best Overall leaves it out.
+             * The quality of a title from its Best Overall data, scored by [score] (a title without
+             * any data is scored like Best Overall does: its site score isn't trusted, so it scores
+             * low). Null when Best Overall leaves it out.
              */
+            // Below these, a title's popularity / reach / votes don't count as real data
+            private const val MIN_SIGNAL = 0.05
+            private const val MIN_VOTES = 5000
+
+            /**
+             * Whether more than the IMDb score is known: some popularity, reach or famous actors
+             * (Watchmode), awards, or enough IMDb votes. A title known only by a high score from few
+             * voters (e.g. a 9.3 nobody watches) has none.
+             */
+            fun hasRealData(facts: RankedMovieRepository.MovieFacts): Boolean {
+                val info = facts.info
+                if (info != null && (info.popularity >= MIN_SIGNAL || info.reach >= MIN_SIGNAL || (info.castPopularity ?: 0.0) >= MIN_SIGNAL)) return true
+                if ((facts.rating?.votes ?: 0) >= MIN_VOTES) return true
+                val awards = facts.awards
+                return awards != null && (awards.wins > 0 || awards.nominations > 0)
+            }
+
             fun of(facts: RankedMovieRepository.MovieFacts?, score: (RankedMovieRepository.MovieFacts) -> Double): Quality? {
                 facts ?: return null
-                if (facts.info == null && facts.rating == null) {
-                    val rating = MovieRanking.weightedRating(facts.imdb, MovieRanking.ratingConfidence(facts))
-                    return Quality(((rating - 5.0) / 4.0).coerceIn(0.0, 1.0) * NO_DATA_FACTOR, hasData = false)
+                if (!hasRealData(facts)) {
+                    return Quality(score(facts).coerceIn(0.0, 1.0), hasData = false)
                 }
                 val people = facts.info?.actors.orEmpty().take(LEAD_ACTORS).map { it.name to ACTOR_WEIGHT } +
                     facts.directors.map { it to DIRECTOR_WEIGHT }
@@ -117,7 +132,13 @@ class RecommendationRepository(
         val first = rank(taste, watchedIds)
         // The best ones still judged by the site's score alone get their data, and all is ranked again
         val missing = first.map { it.movie }.filter { qualities[it.id]?.hasData == false }.take(MAX_FETCHES)
-        val items = if (missing.isNotEmpty() && fetchQualities(missing)) rank(taste, watchedIds) else first
+        if (missing.isNotEmpty()) fetchQualities(missing)
+        // Only titles with real data (popularity, actors, votes...) are suggested: a high site
+        // score alone isn't enough. Without any data at all (no keys, no shared data) the site's
+        // scores are all there is.
+        val anyData = qualities.values.any { it.hasData }
+        val noData = if (anyData) qualities.filterValues { !it.hasData }.keys else emptySet()
+        val items = rank(taste, watchedIds + noData)
         return Result(items, RecommendationRules.topGenreNames(taste, 3))
     }
 
