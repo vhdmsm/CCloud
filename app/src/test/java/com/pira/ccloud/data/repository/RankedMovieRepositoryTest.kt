@@ -130,7 +130,7 @@ class RankedMovieRepositoryTest {
     }
 
     @Test
-    fun bestOverallStartsWithTheBestRatedMoviesOfEveryYear() = runBlocking {
+    fun topRatedStartsWithTheBestRatedMoviesOfEveryYear() = runBlocking {
         // Newest first: this year's movies are average; the server's IMDB list has older classics
         val byYear = listOf(
             (1..4).map { movie(it, 2026).copy(imdb = 6.8) },
@@ -154,7 +154,7 @@ class RankedMovieRepositoryTest {
             mayMergeRecentYears = { false },
             lookUpFacts = { movie, _, _ -> RankedMovieRepository.MovieFacts(movie, null, null) }
         )
-        val first = repo.getRankedMovies(0, 0, FilterType.BEST_OVERALL, emptySet())
+        val first = repo.getRankedMovies(0, 0, FilterType.TOP_RATED, emptySet())
         val order = first.movies.map { it.id }
         // The classics lead, then this year's
         assertEquals(listOf(20, 21), order.take(2))
@@ -162,8 +162,12 @@ class RankedMovieRepositoryTest {
         assertTrue(readImdb.isNotEmpty())
         // They aren't shown again with their own year, and the IMDB list isn't read again
         readImdb.clear()
-        val second = repo.getRankedMovies(first.lastPage + 1, 0, FilterType.BEST_OVERALL, first.handledIds)
+        val second = repo.getRankedMovies(first.lastPage + 1, 0, FilterType.TOP_RATED, first.handledIds)
         assertEquals(setOf(5, 6), second.movies.map { it.id }.toSet())
+        assertTrue(readImdb.isEmpty())
+        // Best Overall keeps to the newest years first: no classics, the IMDB list isn't read
+        val bestOverall = repo.getRankedMovies(0, 0, FilterType.BEST_OVERALL, emptySet())
+        assertEquals(setOf(1, 2, 3, 4), bestOverall.movies.map { it.id }.toSet())
         assertTrue(readImdb.isEmpty())
         // Other sorts keep to the newest-first list
         val popular = repo.getRankedMovies(0, 0, FilterType.NEWEST, emptySet())

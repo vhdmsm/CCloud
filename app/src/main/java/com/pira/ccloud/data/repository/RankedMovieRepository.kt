@@ -223,9 +223,9 @@ class RankedMovieRepository(
         return result(ranked, null)
     }
 
-    // Movies' Best Overall and Top Rated start with the best rated titles of every year
-    private fun takesBestOfAllYears(filterType: FilterType) =
-        !series && (filterType == FilterType.BEST_OVERALL || filterType == FilterType.TOP_RATED)
+    // Movies' Top Rated starts with the best rated titles of every year. Best Overall keeps the
+    // newest years first (that's how it prefers new movies; with all years, classics took the top)
+    private fun takesBestOfAllYears(filterType: FilterType) = !series && filterType == FilterType.TOP_RATED
 
     /**
      * The top of the server's IMDB list (any year) rated at least [MovieRanking.ALL_YEARS_MIN_IMDB],
@@ -613,15 +613,10 @@ object MovieRanking {
     private const val PRIOR_RATING = 6.0
     // IMDb votes at which the score counts half and the average the other half
     private const val RATING_VOTES_PRIOR = 10_000.0
-    // How far the site's IMDB score is trusted for a title with no data yet (no OMDb votes, no
-    // Watchmode data). It was 0, so such a title scored like a 6.0: in test mode (20 titles a day)
-    // most of the list has no data, and its 8+ movies sank below anything with data
+    // Top Rated: how far the site's IMDB score is trusted for a title with no data yet (no OMDb
+    // votes, no Watchmode data). Best Overall trusts it not at all (see bestOverallParts)
     private const val SITE_RATING_CONFIDENCE = 0.75
-    // Popularity and actors' fame (0..1) assumed for a title Watchmode hasn't been asked about yet:
-    // about a typical listed movie's, so missing data neither lifts nor buries it
-    const val TYPICAL_POPULARITY = 0.35
-    const val TYPICAL_ACTORS = 0.35
-    // The quality sorts' first load also takes titles of any year rated at least this
+    // Top Rated's first load also takes titles of any year rated at least this
     const val ALL_YEARS_MIN_IMDB = 7.5
 
     // Indian movies and series are left out of the ranked sorts, by the server's country or genre
@@ -718,11 +713,15 @@ object MovieRanking {
      * (10,000 votes -> 0.5, 100,000 -> 0.91), else from how well known Watchmode says the movie is,
      * else 0.75 for the site's score (no data yet); none for a series IMDb has no rating for yet.
      */
-    fun ratingConfidence(facts: RankedMovieRepository.MovieFacts): Double {
+    fun ratingConfidence(
+        facts: RankedMovieRepository.MovieFacts,
+        // For a title with no data at all
+        noDataConfidence: Double = SITE_RATING_CONFIDENCE
+    ): Double {
         if (facts.unrated) return 0.0
         val votes = facts.rating?.votes ?: 0
         if (votes > 0) return votes / (votes + RATING_VOTES_PRIOR)
-        return facts.info?.ratingConfidence ?: SITE_RATING_CONFIDENCE
+        return facts.info?.ratingConfidence ?: noDataConfidence
     }
 
     /** OMDb's awards when it names any, else the ones in the description, else OMDb's "none". */
@@ -751,25 +750,24 @@ object MovieRanking {
         return logScale(points, 200.0)
     }
 
-    // Best Overall weights; they add up to 1. The rating leads: at 30% (with popularity 30% and
-    // actors 20%) a 6.3 blockbuster with famous actors ranked above a well-rated 8+ movie
-    const val RATING_WEIGHT = 0.55
-    const val AWARDS_WEIGHT = 0.10
-    const val POPULARITY_WEIGHT = 0.20
-    const val ACTORS_WEIGHT = 0.15
-    // The rating part goes from 0 at this (the ranked sorts' minimum) to 1 at BEST_RATING, so the
-    // gap between a 7 and an 8 counts fully (from 5.0 every listed movie had a third of it already)
-    private const val LOWEST_RATING = MIN_IMDB
-    private const val BEST_RATING = 9.0
-
-    /** 0..1: the trusted IMDB score ([weightedRating]) from [MIN_IMDB] (0) to 9.0 (1). */
-    fun ratingScore(facts: RankedMovieRepository.MovieFacts): Double =
-        ((weightedRating(facts.imdb, ratingConfidence(facts)) - LOWEST_RATING) / (BEST_RATING - LOWEST_RATING)).coerceIn(0.0, 1.0)
+    // Best Overall weights; they add up to 1. 2.4.1 raised the rating to 55% (popularity 20%,
+    // actors 15%, awards 10%) and the top got worse, so these were restored in 2.4.4
+    const val RATING_WEIGHT = 0.30
+    const val AWARDS_WEIGHT = 0.20
+    const val POPULARITY_WEIGHT = 0.30
+    const val ACTORS_WEIGHT = 0.20
 
     /**
-     * 0..1 mix of rating (IMDB, 55%), awards (10%), popularity (20%) and cast (15%).
-     * Missing awards count as zero; popularity and actors not known yet count as a typical title's.
-     * The release year isn't weighed: the best rated movies of every year are meant to lead.
+     * 0..1: the trusted IMDB score ([weightedRating]) from 5.0 (0) to 9.0 (1). A title with no
+     * data at all isn't trusted (counts as the 6.0 average), so unknown titles don't lead.
+     */
+    fun ratingScore(facts: RankedMovieRepository.MovieFacts): Double =
+        ((weightedRating(facts.imdb, ratingConfidence(facts, noDataConfidence = 0.0)) - 5.0) / 4.0).coerceIn(0.0, 1.0)
+
+    /**
+     * 0..1 mix of rating (IMDB, 30%), awards (20%), popularity (30%) and cast (20%).
+     * Missing parts count as zero. The release year isn't weighed: the list is read one year at a
+     * time, so the movies ranked together are from the same year already.
      *
      * Recent movies (this year's and last year's, which are ranked together) haven't had time to win
      * all their awards, so the awards' share is spread evenly over the other three, and awards they
@@ -845,9 +843,8 @@ object MovieRanking {
     fun bestOverallParts(facts: RankedMovieRepository.MovieFacts, currentYear: Int, spreadAwards: Boolean = true): BestOverallParts {
         val info = facts.info
         val rating = ratingScore(facts)
-        // Not known yet: a typical title's, not zero
-        val popularity = info?.popularity ?: TYPICAL_POPULARITY
-        val actors = info?.castPopularity ?: TYPICAL_ACTORS
+        val popularity = info?.popularity ?: 0.0
+        val actors = info?.castPopularity ?: 0.0
         val withAwards = BestOverallParts(
             rating = RATING_WEIGHT * rating,
             awards = AWARDS_WEIGHT * (facts.awards?.let { awardsScore(it) } ?: 0.0),
