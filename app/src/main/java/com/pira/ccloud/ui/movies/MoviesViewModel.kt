@@ -6,6 +6,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import com.pira.ccloud.data.model.WatchStatus
 import androidx.lifecycle.viewModelScope
 import com.pira.ccloud.data.model.FilterType
 import com.pira.ccloud.data.model.Genre
@@ -29,7 +32,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-class MoviesViewModel : ViewModel() {
+class MoviesViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         // After this, the site's newest-first list kept for the ranked sorts is read again in the
         // background (the kept one shows meanwhile)
@@ -83,6 +86,16 @@ class MoviesViewModel : ViewModel() {
     
     var movies by mutableStateOf<List<Movie>>(emptyList())
         private set
+    
+    // Movies the user has seen: each loaded batch shows the ones not seen yet first (small file)
+    private var seenIds: Set<Int> = try {
+        WatchHistory.load(application, WatchStatus.SEEN).filter { it.item.type == "movie" }.map { it.item.id }.toSet()
+    } catch (e: Exception) {
+        emptySet()
+    }
+    
+    // Not seen first, each part in the batch's order
+    private fun List<Movie>.unseenFirst(): List<Movie> = sortedBy { it.id in seenIds }
     
     var isLoading by mutableStateOf(false)
         private set
@@ -154,6 +167,7 @@ class MoviesViewModel : ViewModel() {
                     WatchHistory.load(appContext) to NotForMe.load(appContext)
                 }
                 notForMeIds = disliked.filter { it.type == "movie" }.map { it.id }.toSet()
+                seenIds = history.filter { it.status == WatchStatus.SEEN && it.item.type == "movie" }.map { it.item.id }.toSet()
                 val result = recommendationRepository.recommend(history, disliked)
                 recommendations = result.items
                 recommendationGenres = result.topGenres
@@ -230,7 +244,7 @@ class MoviesViewModel : ViewModel() {
                     // doesn't load more)
                     val saved = if (!append) RankedListStore.movies(listKey) else null
                     if (saved != null && movies.isEmpty()) {
-                        movies = saved.movies
+                        movies = saved.movies.unseenFirst()
                         rankingNotice = saved.notice
                         rankingAttribution = saved.attribution
                         showingSaved = true
@@ -248,7 +262,7 @@ class MoviesViewModel : ViewModel() {
                             if (updatesSaved) {
                                 rankingProgress = update.progress?.let { tr("Updating the list: %s", it) }
                             } else {
-                                movies = shownBefore + update.movies.filter { LanguageUtils.shouldDisplayTitle(it.title) }
+                                movies = shownBefore + update.movies.filter { LanguageUtils.shouldDisplayTitle(it.title) }.unseenFirst()
                                 rankingNotice = update.notice
                                 rankingAttribution = update.attribution
                                 rankingProgress = update.progress
@@ -275,7 +289,7 @@ class MoviesViewModel : ViewModel() {
                 // Filter out movies with Farsi titles
                 val filteredMovies = newMovies.filter { movie ->
                     LanguageUtils.shouldDisplayTitle(movie.title)
-                }
+                }.unseenFirst()
                 
                 // Ranked filters can return an empty batch while the server still has pages
                 canLoadMore = if (selectedFilterType.isRanked) {

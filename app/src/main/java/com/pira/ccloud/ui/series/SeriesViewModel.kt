@@ -6,6 +6,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import com.pira.ccloud.data.model.WatchStatus
 import androidx.lifecycle.viewModelScope
 import com.pira.ccloud.data.model.FilterType
 import com.pira.ccloud.data.model.Genre
@@ -30,7 +33,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-class SeriesViewModel : ViewModel() {
+class SeriesViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         // Genres hidden from the series list: Indian, animation + anime. The site's Turkish genre
         // is among these ids too, but Turkish series are shown again, so it's let through by name
@@ -128,6 +131,16 @@ class SeriesViewModel : ViewModel() {
     
     var series by mutableStateOf<List<Series>>(emptyList())
         private set
+    
+    // Series the user has seen: each loaded batch shows the ones not seen yet first (small file)
+    private var seenIds: Set<Int> = try {
+        WatchHistory.load(application, WatchStatus.SEEN).filter { it.item.type == "series" }.map { it.item.id }.toSet()
+    } catch (e: Exception) {
+        emptySet()
+    }
+    
+    // Not seen first, each part in the batch's order
+    private fun List<Series>.unseenFirst(): List<Series> = sortedBy { it.id in seenIds }
     
     var isLoading by mutableStateOf(false)
         private set
@@ -240,7 +253,7 @@ class SeriesViewModel : ViewModel() {
                     // doesn't load more)
                     val saved = if (!append) RankedListStore.series(listKey) else null
                     if (saved != null && series.isEmpty()) {
-                        series = saved.series.filter { isShown(it) }
+                        series = saved.series.filter { isShown(it) }.unseenFirst()
                         rankingNotice = saved.notice
                         rankingAttribution = saved.attribution
                         showingSaved = true
@@ -258,7 +271,7 @@ class SeriesViewModel : ViewModel() {
                             if (updatesSaved) {
                                 rankingProgress = update.progress?.let { tr("Updating the list: %s", it) }
                             } else {
-                                series = shownBefore + update.movies.mapNotNull { it.toSeries() }.filter { isShown(it) }
+                                series = shownBefore + update.movies.mapNotNull { it.toSeries() }.filter { isShown(it) }.unseenFirst()
                                 rankingNotice = update.notice
                                 rankingAttribution = update.attribution
                                 rankingProgress = update.progress
@@ -271,7 +284,7 @@ class SeriesViewModel : ViewModel() {
                     rankingProgress = null
                     lastPage = ranked.lastPage
                     if (append) series = shownBefore
-                    filteredSeries = ranked.movies.mapNotNull { it.toSeries() }.filter { isShown(it) }
+                    filteredSeries = ranked.movies.mapNotNull { it.toSeries() }.filter { isShown(it) }.unseenFirst()
                     // Ranked filters can return an empty batch while the server still has pages
                     canLoadMore = ranked.hasMore
                 } else {
@@ -298,7 +311,7 @@ class SeriesViewModel : ViewModel() {
                         loadedPage++
                     }
                     lastPage = loadedPage
-                    filteredSeries = pageSeries
+                    filteredSeries = pageSeries.unseenFirst()
                     canLoadMore = !reachedEnd
                 }
                 
@@ -363,6 +376,7 @@ class SeriesViewModel : ViewModel() {
                     WatchHistory.load(appContext) to NotForMe.load(appContext)
                 }
                 notForMeIds = disliked.filter { it.type == "series" }.map { it.id }.toSet()
+                seenIds = history.filter { it.status == WatchStatus.SEEN && it.item.type == "series" }.map { it.item.id }.toSet()
                 val result = recommendationRepository.recommend(history, disliked)
                 recommendations = result.items.mapNotNull { pick ->
                     suggestedById[pick.movie.id]?.let { it to pick.because }

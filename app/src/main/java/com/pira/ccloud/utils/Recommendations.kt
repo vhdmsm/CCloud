@@ -32,11 +32,13 @@ object RecommendationRules {
 
     // Parts of the score. The quality is the Best Overall score when given (rating, popularity,
     // actors, awards), compared with the best of the titles looked at
-    private const val GENRE_SHARE = 0.35
-    private const val COUNTRY_SHARE = 0.10
-    private const val QUALITY_SHARE = 0.30
+    private const val GENRE_SHARE = 0.30
+    private const val COUNTRY_SHARE = 0.08
+    // Lead actors and directors of the titles the user watched
+    private const val PEOPLE_SHARE = 0.12
+    private const val QUALITY_SHARE = 0.28
     // Newer titles first: this year's score fully, one RECENCY_HALF_LIFE_YEARS old half
-    private const val RECENCY_SHARE = 0.25
+    private const val RECENCY_SHARE = 0.22
     private const val RECENCY_HALF_LIFE_YEARS = 6.0
     // Titles that came out on top of a ranked list (awards, ratings, popularity) get this extra
     private const val VETTED_BONUS = 0.08
@@ -60,7 +62,9 @@ object RecommendationRules {
         val avoidGenres: Map<String, Double> = emptyMap(),
         val avoidCountries: Map<String, Double> = emptyMap(),
         // How strongly they count (0 to 1, by how many titles were marked)
-        val avoidStrength: Double = 0.0
+        val avoidStrength: Double = 0.0,
+        // Actors and directors (lower case) -> share of the taste (they add up to 1)
+        val people: Map<String, Double> = emptyMap()
     ) {
         val isEmpty get() = genres.isEmpty()
 
@@ -73,9 +77,18 @@ object RecommendationRules {
 
     /**
      * The user's taste for titles of [type] ("movie" or "series"), from the watch history, and
-     * what they don't like from the titles they marked "Not for me" ([disliked]).
+     * what they don't like from the titles they marked "Not for me" ([disliked]). [people] gives
+     * the actors and directors of history titles by id, each with how much it counts (a director
+     * more than an actor).
      */
-    fun taste(history: List<WatchHistoryItem>, type: String, now: Long, disliked: List<DislikedTitle> = emptyList()): Taste {
+    fun taste(
+        history: List<WatchHistoryItem>,
+        type: String,
+        now: Long,
+        disliked: List<DislikedTitle> = emptyList(),
+        people: Map<Int, List<Pair<String, Double>>> = emptyMap()
+    ): Taste {
+        val liked = HashMap<String, Double>()
         val genres = HashMap<String, Double>()
         val countries = HashMap<String, Double>()
         val genreIds = HashMap<String, Int>()
@@ -99,6 +112,10 @@ object RecommendationRules {
                 itemCountries.forEach { countries[it] = (countries[it] ?: 0.0) + perCountry }
             }
             if (item.type == type) {
+                people[item.id]?.forEach { (name, role) ->
+                    val key = name.trim().lowercase()
+                    if (key.isNotEmpty()) liked[key] = (liked[key] ?: 0.0) + weight * role
+                }
                 sources += Movie(
                     id = item.id, type = item.type, title = item.title, description = "", year = item.year,
                     imdb = item.imdb, rating = item.rating, duration = null, image = item.image, cover = item.cover,
@@ -120,7 +137,8 @@ object RecommendationRules {
         return Taste(
             normalized(genres), normalized(countries), genreIds, sources,
             normalized(avoidGenres), normalized(avoidCountries),
-            (dislikes / DISLIKES_FOR_FULL_PENALTY).coerceAtMost(1.0)
+            (dislikes / DISLIKES_FOR_FULL_PENALTY).coerceAtMost(1.0),
+            normalized(liked)
         )
     }
 
@@ -129,7 +147,7 @@ object RecommendationRules {
      * user likes, and not in [watchedIds] (the ids of the same kind in the watch history). [vettedIds] are titles a ranked list put on
      * top; they get a little extra. Titles from near [currentYear] score more. [quality] is each
      * title's quality (0..1, e.g. its Best Overall score); a title without one is judged by its
-     * IMDb rating.
+     * IMDb rating. [people] gives each title's actors and directors.
      */
     fun recommend(
         candidates: List<Movie>,
@@ -138,6 +156,7 @@ object RecommendationRules {
         vettedIds: Set<Int> = emptySet(),
         limit: Int = DEFAULT_LIMIT,
         quality: Map<Int, Double> = emptyMap(),
+        people: Map<Int, List<String>> = emptyMap(),
         currentYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
     ): List<Recommendation> {
         if (taste.isEmpty) return emptyList()
@@ -161,6 +180,11 @@ object RecommendationRules {
         val countryScores = pool.associate { movie ->
             movie.id to movie.country.map { it.title.trim().lowercase() }.distinct().sumOf { taste.countries[it] ?: 0.0 }
         }
+        // Actors and directors the user watched before
+        val peopleScores = pool.associate { movie ->
+            movie.id to people[movie.id].orEmpty().map { it.trim().lowercase() }.distinct().sumOf { taste.people[it] ?: 0.0 }
+        }
+        val maxPeople = peopleScores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
         val maxGenre = genreScores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
         val maxCountry = countryScores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
         // Like the titles marked "Not for me": the more alike, the lower
@@ -183,6 +207,7 @@ object RecommendationRules {
             val quality = (qualities[movie.id] ?: 0.0) / maxQuality
             val score = GENRE_SHARE * (genreScores[movie.id] ?: 0.0) / maxGenre +
                 COUNTRY_SHARE * (countryScores[movie.id] ?: 0.0) / maxCountry +
+                PEOPLE_SHARE * (peopleScores[movie.id] ?: 0.0) / maxPeople +
                 QUALITY_SHARE * quality +
                 RECENCY_SHARE * recency(movie.year, currentYear) +
                 (if (movie.id in vettedIds) VETTED_BONUS else 0.0) -
