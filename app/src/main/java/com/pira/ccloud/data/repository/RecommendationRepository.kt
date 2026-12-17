@@ -23,7 +23,8 @@ import kotlinx.coroutines.sync.withPermit
  * [savedLists] gives the ranked lists kept on the device; [isWanted] leaves out titles the list
  * hides (Indian titles, the site's own posts...). [quality] gives a title's Best Overall quality
  * (null: Best Overall leaves it out), from the data kept on the device when [cachedOnly] (else it
- * may request it); [mayFetch] says whether one more title may get new data now.
+ * may request it), with its lead actors and directors; [mayFetch] says whether one more title may
+ * get new data now. The actors and directors of the watched titles are part of the taste.
  */
 class RecommendationRepository(
     private val type: String,
@@ -34,9 +35,17 @@ class RecommendationRepository(
     private val quality: suspend (movie: Movie, cachedOnly: Boolean) -> Quality? = { _, _ -> Quality(0.0, hasData = false) },
     private val mayFetch: () -> Boolean = { false }
 ) {
-    /** A title's quality (0..1); [hasData] is false when it's only estimated from the site's score. */
-    data class Quality(val value: Double, val hasData: Boolean) {
+    /**
+     * A title's quality (0..1); [hasData] is false when it's only estimated from the site's score.
+     * [people]: its lead actors and directors, each with how much it counts in the taste.
+     */
+    data class Quality(val value: Double, val hasData: Boolean, val people: List<Pair<String, Double>> = emptyList()) {
         companion object {
+            // A director says more about a title than one of its lead actors
+            private const val ACTOR_WEIGHT = 1.0
+            private const val DIRECTOR_WEIGHT = 1.5
+            private const val LEAD_ACTORS = 3
+
             // A title without data can't lead: its estimate (from the site's IMDb score) counts this much
             private const val NO_DATA_FACTOR = 0.6
 
@@ -50,7 +59,9 @@ class RecommendationRepository(
                     val rating = MovieRanking.weightedRating(facts.imdb, MovieRanking.ratingConfidence(facts))
                     return Quality(((rating - 5.0) / 4.0).coerceIn(0.0, 1.0) * NO_DATA_FACTOR, hasData = false)
                 }
-                return Quality(score(facts).coerceIn(0.0, 1.0), hasData = true)
+                val people = facts.info?.actors.orEmpty().take(LEAD_ACTORS).map { it.name to ACTOR_WEIGHT } +
+                    facts.directors.map { it to DIRECTOR_WEIGHT }
+                return Quality(score(facts).coerceIn(0.0, 1.0), hasData = true, people = people)
             }
         }
     }
@@ -68,6 +79,10 @@ class RecommendationRepository(
         // The best suggestions without data get it (when allowed), this many at most each time
         private const val MAX_FETCHES = 30
         private const val PARALLEL_FETCHES = 4
+        // Watched titles whose actors and directors are read, the most recent first; at most this
+        // many get new data each time
+        private const val HISTORY_PEOPLE = 60
+        private const val HISTORY_FETCHES = 10
     }
 
     data class Result(val items: List<RecommendationRules.Recommendation>, val topGenres: List<String>)
@@ -78,14 +93,18 @@ class RecommendationRepository(
     private var poolReadAt = 0L
     // Each title's quality; titles Best Overall leaves out are dropped from the pool
     private val qualities = HashMap<Int, Quality>()
+    // Actors and directors of watched titles, by id (empty: none known)
+    private val historyPeople = HashMap<Int, List<Pair<String, Double>>>()
+    // Watched titles new data was already asked for (not asked again while the app runs)
+    private val historyAsked = HashSet<Int>()
 
     suspend fun recommend(
         history: List<WatchHistoryItem>,
         disliked: List<DislikedTitle> = emptyList(),
         now: Long = System.currentTimeMillis()
     ): Result {
-        val taste = RecommendationRules.taste(history, type, now, disliked)
-        if (taste.isEmpty) return Result(emptyList(), emptyList())
+        if (RecommendationRules.taste(history, type, now, disliked).isEmpty) return Result(emptyList(), emptyList())
+        val taste = RecommendationRules.taste(history, type, now, disliked, peopleOf(history))
         val genreIds = taste.topGenreIds(FAVOURITE_GENRES)
         // Read again when old, or when the favourite genres changed
         if (pool.isEmpty() || now - poolReadAt > POOL_MAX_AGE_MS || !poolGenres.containsAll(genreIds)) {
@@ -103,7 +122,48 @@ class RecommendationRepository(
     }
 
     private fun rank(taste: RecommendationRules.Taste, watchedIds: Set<Int>) = RecommendationRules.recommend(
-        pool, taste, watchedIds, vettedIds, quality = qualities.mapValues { it.value.value }
+        pool, taste, watchedIds, vettedIds,
+        quality = qualities.mapValues { it.value.value },
+        people = qualities.mapValues { (_, q) -> q.people.map { it.first } }
+    )
+
+    // The actors and directors of the watched titles of this kind: from the data kept on the
+    // device, else (a few each time, when allowed) requested
+    private suspend fun peopleOf(history: List<WatchHistoryItem>): Map<Int, List<Pair<String, Double>>> {
+        val watched = history.filter { it.item.type == type }.sortedByDescending { it.updatedAt }.take(HISTORY_PEOPLE)
+        var fetches = 0
+        for (entry in watched) {
+            val id = entry.item.id
+            if (historyPeople[id]?.isNotEmpty() == true) continue
+            val movie = entry.item.toMovie()
+            val known = try {
+                withContext(Dispatchers.IO) { quality(movie, true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            var people = known?.takeIf { it.hasData }?.people.orEmpty()
+            if (people.isEmpty() && known?.hasData != true && id !in historyAsked && fetches < HISTORY_FETCHES && mayFetch()) {
+                fetches++
+                historyAsked += id
+                people = try {
+                    quality(movie, false)?.people.orEmpty()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+            historyPeople[id] = people
+        }
+        return historyPeople
+    }
+
+    private fun com.pira.ccloud.data.model.FavoriteItem.toMovie() = Movie(
+        id = id, type = type, title = title, description = description, year = year, imdb = imdb,
+        rating = rating, duration = duration, image = image, cover = cover, genres = genres,
+        sources = emptyList(), country = country
     )
 
     // True when any title got data

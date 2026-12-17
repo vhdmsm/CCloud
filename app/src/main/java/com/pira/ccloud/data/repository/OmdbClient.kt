@@ -54,7 +54,8 @@ object OmdbClient {
     // IMDb's current rating and how many people voted
     data class Rating(val imdb: Double, val votes: Int)
 
-    data class Details(val awards: Awards, val rating: Rating?)
+    // [directors]: empty when unknown (answers kept before 2.4.6 don't have them)
+    data class Details(val awards: Awards, val rating: Rating?, val directors: List<String> = emptyList())
 
     // Saved together a moment after they come in (see BatchedPrefs)
     private val prefs = BatchedPrefs("omdb")
@@ -105,6 +106,7 @@ object OmdbClient {
                         .put("Awards", json.optString("Awards", "N/A"))
                         .put("imdbRating", json.optString("imdbRating", "N/A"))
                         .put("imdbVotes", json.optString("imdbVotes", "N/A"))
+                        .put("Director", json.optString("Director", "N/A"))
                     writeCache(imdbId, kept)
                     return@withContext parseDetails(kept).also { memoryCache[imdbId] = it }
                 }
@@ -141,6 +143,11 @@ object OmdbClient {
 
     private fun parseDetails(json: JSONObject): Details =
         parseDetails(json.optString("Awards", "N/A"), json.optString("imdbRating"), json.optString("imdbVotes"))
+            .copy(directors = parseNames(json.optString("Director", "N/A")))
+
+    /** "Denis Villeneuve, Joel Coen" -> the names; empty for "N/A". */
+    fun parseNames(text: String): List<String> =
+        text.split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "N/A" }
 
     /** Awards and rating from OMDb's fields, e.g. imdbRating "8.4" and imdbVotes "477,953" ("N/A" when unknown). */
     fun parseDetails(awards: String, imdbRating: String, imdbVotes: String): Details {

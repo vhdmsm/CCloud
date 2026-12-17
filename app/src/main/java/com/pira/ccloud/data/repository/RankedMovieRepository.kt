@@ -78,7 +78,9 @@ class RankedMovieRepository(
         val rating: OmdbClient.Rating? = null,
         // A series OMDb answered for without an IMDb rating (too new to have votes): the site's score
         // isn't trusted then
-        val unrated: Boolean = false
+        val unrated: Boolean = false,
+        // Its directors from OMDb (empty when unknown), for the suggestions
+        val directors: List<String> = emptyList()
     ) {
         // The current IMDb rating, else the server's (from when the movie was added)
         val imdb: Double get() = rating?.imdb ?: movie.imdb
@@ -576,7 +578,8 @@ class RankedMovieRepository(
         if (details?.rating?.let { MovieRanking.isLowRated(it.imdb) } == true) return null
         return MovieFacts(
             movie, info, MovieRanking.pickAwards(details?.awards, describedAwards), details?.rating,
-            unrated = series && details != null && details.rating == null
+            unrated = series && details != null && details.rating == null,
+            directors = details?.directors.orEmpty()
         )
     }
 
@@ -761,11 +764,12 @@ object MovieRanking {
     }
 
     // Best Overall weights; they add up to 1. 2.4.1 raised the rating to 55% (popularity 20%,
-    // actors 15%, awards 10%) and the top got worse, so these were restored in 2.4.4
+    // actors 15%, awards 10%) and the top got worse, so 30/20/30/20 was restored in 2.4.4; 2.4.6
+    // gives awards a bit more (20% -> 25%), from popularity (30% -> 27%) and actors (20% -> 18%)
     const val RATING_WEIGHT = 0.30
-    const val AWARDS_WEIGHT = 0.20
-    const val POPULARITY_WEIGHT = 0.30
-    const val ACTORS_WEIGHT = 0.20
+    const val AWARDS_WEIGHT = 0.25
+    const val POPULARITY_WEIGHT = 0.27
+    const val ACTORS_WEIGHT = 0.18
 
     /**
      * 0..1: the trusted IMDB score ([weightedRating]) from 5.0 (0) to 9.0 (1). A title with no

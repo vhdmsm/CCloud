@@ -112,9 +112,10 @@ class MovieRankingTest {
     @Test
     fun bestOverallKeepsItsTunedWeights() {
         assertEquals(0.30, MovieRanking.RATING_WEIGHT, 1e-9)
-        assertEquals(0.20, MovieRanking.AWARDS_WEIGHT, 1e-9)
-        assertEquals(0.30, MovieRanking.POPULARITY_WEIGHT, 1e-9)
-        assertEquals(0.20, MovieRanking.ACTORS_WEIGHT, 1e-9)
+        assertEquals(0.25, MovieRanking.AWARDS_WEIGHT, 1e-9)
+        assertEquals(0.27, MovieRanking.POPULARITY_WEIGHT, 1e-9)
+        assertEquals(0.18, MovieRanking.ACTORS_WEIGHT, 1e-9)
+        assertEquals(1.0, MovieRanking.RATING_WEIGHT + MovieRanking.AWARDS_WEIGHT + MovieRanking.POPULARITY_WEIGHT + MovieRanking.ACTORS_WEIGHT, 1e-9)
     }
 
     @Test
@@ -203,7 +204,7 @@ class MovieRankingTest {
         val parts = MovieRanking.bestOverallParts(thisYear, currentYear)
         assertTrue(parts.awardsSpread)
         assertEquals(0.0, parts.awards, 1e-9)
-        assertEquals((0.30 + 0.20 / 3) * (7.9 - 5.0) / 4.0, parts.rating, 0.01)
+        assertEquals((MovieRanking.RATING_WEIGHT + MovieRanking.AWARDS_WEIGHT / 3) * (7.9 - 5.0) / 4.0, parts.rating, 0.01)
         // Last year's movies are recent too (they're ranked together); older ones get no such help
         val lastYear = MovieFacts(movie(2, 7.9, currentYear - 1), info(popularity = 99.996, relevance = 99.873, cast = 0.5), null)
         assertTrue(MovieRanking.bestOverallParts(lastYear, currentYear).awardsSpread)
@@ -257,6 +258,8 @@ class MovieRankingTest {
         assertEquals(OmdbClient.Rating(8.4, 477953), details.rating)
         assertEquals(1, details.awards.oscarWins)
         assertNull(OmdbClient.parseDetails("N/A", "N/A", "N/A").rating)
+        assertEquals(listOf("Joel Coen", "Ethan Coen"), OmdbClient.parseNames("Joel Coen, Ethan Coen"))
+        assertTrue(OmdbClient.parseNames("N/A").isEmpty())
     }
 
     @Test
