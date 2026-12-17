@@ -63,4 +63,15 @@ class RecommendationRepositoryTest {
         )
         assertEquals(listOf(2), repository.recommend(history).items.map { it.movie.id })
     }
+
+    @Test
+    fun theTrustedRatingNeedsVotes() {
+        val facts = RankedMovieRepository.MovieFacts(movie(1, 9.3), info(popularity = 0.6), null)
+        // 9.3 from 120 voters is about 6.2; 8.0 from 2,000 is 7.0; 7.5 from 20,000 stays above 7
+        assertEquals(6.19, RecommendationRepository.Quality.trustedRating(facts.copy(rating = OmdbClient.Rating(9.3, 120)))!!, 0.01)
+        assertEquals(7.0, RecommendationRepository.Quality.trustedRating(facts.copy(rating = OmdbClient.Rating(8.0, 2000)))!!, 1e-9)
+        assertTrue(RecommendationRepository.Quality.trustedRating(facts.copy(rating = OmdbClient.Rating(7.5, 20_000)))!! > 7.0)
+        // A series IMDb has no rating for yet never passes
+        assertTrue(RecommendationRepository.Quality.trustedRating(facts.copy(unrated = true))!! < 0)
+    }
 }

@@ -162,7 +162,7 @@ class RecommendationRulesTest {
         val history = listOf(seen(10, drama))
         val taste = RecommendationRules.taste(history, "movie", now)
         val picks = RecommendationRules.recommend(
-            listOf(movie(1, 8.5, drama).copy(year = 1995), movie(2, 7.8, drama).copy(year = 2024)),
+            listOf(movie(1, 8.5, drama).copy(year = 1995), movie(2, 8.2, drama).copy(year = 2024)),
             taste,
             emptySet(),
             currentYear = 2026
@@ -222,5 +222,32 @@ class RecommendationRulesTest {
         assertEquals(0.0, neutral, 1e-9)
         assertTrue(avoided < -0.5)
         assertTrue(liked <= 1.0 && avoided >= -1.0)
+    }
+
+    @Test
+    fun theTrustedCurrentRatingMustReachTheMinimum() {
+        // The Bus: the site stored a high score, the trusted current rating is weak
+        val taste = RecommendationRules.taste(listOf(seen(10, drama)), "movie", now)
+        val picks = RecommendationRules.recommend(
+            listOf(movie(1, 7.6, drama), movie(2, 7.4, drama)),
+            taste,
+            emptySet(),
+            ratings = mapOf(1 to 6.3, 2 to 7.2)
+        ).map { it.movie.id }
+        assertEquals(listOf(2), picks)
+    }
+
+    @Test
+    fun newnessHelpsOnlyGoodTitles() {
+        val taste = RecommendationRules.taste(listOf(seen(10, drama)), "movie", now)
+        // A weak new title loses to a strong older one
+        val picks = RecommendationRules.recommend(
+            listOf(movie(1, 7.2, drama).copy(year = 2026), movie(2, 8.0, drama).copy(year = 2018)),
+            taste,
+            emptySet(),
+            quality = mapOf(1 to 0.15, 2 to 0.6),
+            currentYear = 2026
+        ).map { it.movie.id }
+        assertEquals(listOf(2, 1), picks)
     }
 }

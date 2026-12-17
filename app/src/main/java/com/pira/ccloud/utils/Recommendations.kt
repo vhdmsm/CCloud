@@ -149,7 +149,9 @@ object RecommendationRules {
      * user likes, and not in [watchedIds] (the ids of the same kind in the watch history). [vettedIds] are titles a ranked list put on
      * top; they get a little extra. Titles from near [currentYear] score more. [quality] is each
      * title's quality (0..1, e.g. its Best Overall score); a title without one is judged by its
-     * IMDb rating. [people] gives each title's actors and directors.
+     * IMDb rating. [people] gives each title's actors and directors. [ratings] is each title's
+     * trusted current IMDb rating (pulled towards average when few people voted); when given, it
+     * must reach [MIN_IMDB] instead of the site's stored score.
      */
     fun recommend(
         candidates: List<Movie>,
@@ -159,12 +161,14 @@ object RecommendationRules {
         limit: Int = DEFAULT_LIMIT,
         quality: Map<Int, Double> = emptyMap(),
         people: Map<Int, List<String>> = emptyMap(),
+        ratings: Map<Int, Double> = emptyMap(),
         currentYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
     ): List<Recommendation> {
         if (taste.isEmpty) return emptyList()
         val pool = candidates
             .distinctBy { it.id }
-            .filter { it.imdb >= MIN_IMDB && it.imdb <= 10.0 }
+            // The trusted current rating when known (popularity or newness can't make up for it)
+            .filter { (ratings[it.id] ?: it.imdb) in MIN_IMDB..10.0 }
             .filter { it.id !in watchedIds }
             .filter { movie -> movie.genres.any { (taste.genres[key(it)] ?: 0.0) > 0.0 } }
         if (pool.isEmpty()) return emptyList()
@@ -214,7 +218,8 @@ object RecommendationRules {
                 COUNTRY_SHARE * (countryScores[movie.id] ?: 0.0) / maxCountry +
                 PEOPLE_SHARE * (peopleScores[movie.id] ?: 0.0) / maxPeople +
                 QUALITY_SHARE * quality +
-                RECENCY_SHARE * recency(movie.year, currentYear) +
+                // Newness helps good titles: a weak new title gains little from it
+                RECENCY_SHARE * recency(movie.year, currentYear) * quality +
                 (if (movie.id in vettedIds) VETTED_BONUS else 0.0) -
                 taste.avoidStrength * (
                     DISLIKED_GENRE_SHARE * (avoidGenreScores[movie.id] ?: 0.0) / maxAvoidGenre +

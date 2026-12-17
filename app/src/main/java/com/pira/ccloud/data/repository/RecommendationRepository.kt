@@ -39,7 +39,13 @@ class RecommendationRepository(
      * A title's quality (0..1); [hasData] is false when it's only estimated from the site's score.
      * [people]: its lead actors and directors, each with how much it counts in the taste.
      */
-    data class Quality(val value: Double, val hasData: Boolean, val people: List<Pair<String, Double>> = emptyList()) {
+    data class Quality(
+        val value: Double,
+        val hasData: Boolean,
+        val people: List<Pair<String, Double>> = emptyList(),
+        // The current IMDb rating pulled towards average by how few voted (null: unknown)
+        val trustedRating: Double? = null
+    ) {
         companion object {
             // A director says more about a title than one of its lead actors
             private const val ACTOR_WEIGHT = 1.0
@@ -52,6 +58,23 @@ class RecommendationRepository(
              * any data is scored like Best Overall does: its site score isn't trusted, so it scores
              * low). Null when Best Overall leaves it out.
              */
+            // IMDb votes at which the current rating counts half and the 6.0 average the other half,
+            // for the suggestions' minimum (lighter than Top Rated's, so good new titles pass)
+            private const val VOTES_PRIOR = 2000.0
+
+            /**
+             * The current IMDb rating (OMDb's, else the site's) pulled towards 6.0 by how few voted:
+             * 8.0 from 2,000 votes is 7.0, 9.3 from 120 votes about 6.2. Without votes, by how well
+             * known Watchmode says it is; null when nothing tells.
+             */
+            fun trustedRating(facts: RankedMovieRepository.MovieFacts): Double? {
+                // A series IMDb has no rating for yet isn't trusted at all
+                if (facts.unrated) return -1.0
+                val votes = facts.rating?.votes ?: 0
+                val confidence = if (votes > 0) votes / (votes + VOTES_PRIOR) else facts.info?.ratingConfidence ?: return null
+                return MovieRanking.weightedRating(facts.imdb, confidence)
+            }
+
             // Below these, a title's popularity / reach / votes don't count as real data
             private const val MIN_SIGNAL = 0.05
             private const val MIN_VOTES = 5000
@@ -76,7 +99,7 @@ class RecommendationRepository(
                 }
                 val people = facts.info?.actors.orEmpty().take(LEAD_ACTORS).map { it.name to ACTOR_WEIGHT } +
                     facts.directors.map { it to DIRECTOR_WEIGHT }
-                return Quality(score(facts).coerceIn(0.0, 1.0), hasData = true, people = people)
+                return Quality(score(facts).coerceIn(0.0, 1.0), hasData = true, people = people, trustedRating = trustedRating(facts))
             }
         }
     }
@@ -145,7 +168,8 @@ class RecommendationRepository(
     private fun rank(taste: RecommendationRules.Taste, watchedIds: Set<Int>) = RecommendationRules.recommend(
         pool, taste, watchedIds, vettedIds,
         quality = qualities.mapValues { it.value.value },
-        people = qualities.mapValues { (_, q) -> q.people.map { it.first } }
+        people = qualities.mapValues { (_, q) -> q.people.map { it.first } },
+        ratings = qualities.mapNotNull { (id, q) -> q.trustedRating?.let { id to it } }.toMap()
     )
 
     // The actors and directors of the watched titles of this kind: from the data kept on the
