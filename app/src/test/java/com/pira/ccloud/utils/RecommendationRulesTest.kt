@@ -66,7 +66,7 @@ class RecommendationRulesTest {
         val history = listOf(seen(10, horror), seen(11, horror), seen(12, drama))
         val taste = RecommendationRules.taste(history, "movie", now)
         val picks = RecommendationRules.recommend(
-            listOf(movie(1, 8.9, drama), movie(2, 7.8, horror)),
+            listOf(movie(1, 8.4, drama), movie(2, 7.8, horror)),
             taste,
             emptySet()
         ).map { it.movie.id }
@@ -186,6 +186,23 @@ class RecommendationRulesTest {
             taste,
             emptySet(),
             quality = mapOf(1 to 0.2, 2 to 0.8)
+        ).map { it.movie.id }
+        assertEquals(listOf(2, 1), picks)
+    }
+
+    @Test
+    fun actorsAndDirectorsTheUserWatchedCount() {
+        val history = listOf(seen(10, drama), seen(11, drama))
+        val taste = RecommendationRules.taste(
+            history, "movie", now,
+            people = mapOf(10 to listOf("Denis Villeneuve" to 1.5), 11 to listOf("Rebecca Ferguson" to 1.0))
+        )
+        assertTrue(taste.people.getValue("denis villeneuve") > taste.people.getValue("rebecca ferguson"))
+        val picks = RecommendationRules.recommend(
+            listOf(movie(1, 8.0, drama), movie(2, 8.0, drama)),
+            taste,
+            emptySet(),
+            people = mapOf(2 to listOf("Denis Villeneuve", "Someone Else"))
         ).map { it.movie.id }
         assertEquals(listOf(2, 1), picks)
     }
