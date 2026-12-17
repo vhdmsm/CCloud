@@ -10,17 +10,19 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
 /**
- * The "Recommended for you" row of the movies or the series: the site's best rated titles (all
- * genres and the user's favourite genres), plus the titles the ranked lists put on top, picked
- * for the user's taste by [RecommendationRules].
+ * The "Recommended for you" row of the movies or the series: the site's best rated and newest
+ * titles (all genres and the user's favourite genres), plus the titles the ranked lists put on
+ * top, picked for the user's taste by [RecommendationRules].
  *
  * [fetchPage] reads a page of the site's list sorted by IMDb score for a genre (0 = all);
+ * [fetchNewest] a page of its newest-first list (the one the ranked sorts keep on the device);
  * [savedLists] gives the ranked lists kept on the device; [isWanted] leaves out titles the list
  * hides (Indian titles, the site's own posts...).
  */
 class RecommendationRepository(
     private val type: String,
     private val fetchPage: suspend (page: Int, genreId: Int) -> List<Movie>,
+    private val fetchNewest: suspend (page: Int, genreId: Int) -> List<Movie>,
     private val savedLists: suspend () -> List<Movie>,
     private val isWanted: (Movie) -> Boolean
 ) {
@@ -29,6 +31,9 @@ class RecommendationRepository(
         private const val PAGES_ALL = 3
         private const val PAGES_PER_GENRE = 2
         private const val FAVOURITE_GENRES = 4
+        // Pages of the newest-first list read for all genres and for each favourite genre
+        private const val NEWEST_PAGES_ALL = 6
+        private const val NEWEST_PAGES_PER_GENRE = 2
         // The titles read are kept this long (the history is read again every time)
         private const val POOL_MAX_AGE_MS = 6L * 60 * 60 * 1000
     }
@@ -61,12 +66,15 @@ class RecommendationRepository(
     }
 
     private suspend fun readPool(genreIds: List<Int>) = coroutineScope {
-        val pages = (0 until PAGES_ALL).map { 0 to it } +
+        val bestRated = (0 until PAGES_ALL).map { 0 to it } +
             genreIds.flatMap { genre -> (0 until PAGES_PER_GENRE).map { genre to it } }
-        val read = pages.map { (genre, page) ->
+        val newest = (0 until NEWEST_PAGES_ALL).map { 0 to it } +
+            genreIds.flatMap { genre -> (0 until NEWEST_PAGES_PER_GENRE).map { genre to it } }
+        val pages = bestRated.map { Triple(false, it.first, it.second) } + newest.map { Triple(true, it.first, it.second) }
+        val read = pages.map { (isNewest, genre, page) ->
             async {
                 try {
-                    fetchPage(page, genre)
+                    if (isNewest) fetchNewest(page, genre) else fetchPage(page, genre)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

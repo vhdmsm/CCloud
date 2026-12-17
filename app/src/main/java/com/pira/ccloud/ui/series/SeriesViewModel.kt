@@ -87,6 +87,13 @@ class SeriesViewModel : ViewModel() {
                 item.toMovie()
             }
         },
+        // The same newest-first list the ranked sorts read (kept on the device)
+        fetchNewest = { page, genreId ->
+            repository.getSeriesCached(page, genreId, FilterType.BY_YEAR, SITE_LIST_MAX_AGE_MS).map { item ->
+                suggestedById[item.id] = item
+                item.toMovie()
+            }
+        },
         savedLists = {
             VETTED_SORTS.flatMap { RankedListStore.series("${it.name}-0")?.series.orEmpty() }.map { item ->
                 suggestedById[item.id] = item

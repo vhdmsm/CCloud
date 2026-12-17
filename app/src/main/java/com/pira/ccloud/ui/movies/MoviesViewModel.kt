@@ -53,6 +53,8 @@ class MoviesViewModel : ViewModel() {
     private val recommendationRepository = RecommendationRepository(
         type = "movie",
         fetchPage = { page, genreId -> repository.getMoviesCached(page, genreId, FilterType.BY_IMDB, BEST_RATED_MAX_AGE_MS) },
+        // The same newest-first list the ranked sorts read (kept on the device)
+        fetchNewest = { page, genreId -> repository.getMoviesCached(page, genreId, FilterType.BY_YEAR, SITE_LIST_MAX_AGE_MS) },
         savedLists = { VETTED_SORTS.flatMap { RankedListStore.movies("${it.name}-0")?.movies.orEmpty() } },
         isWanted = { MovieRanking.isCandidate(it, FilterType.TOP_PICKS) }
     )
