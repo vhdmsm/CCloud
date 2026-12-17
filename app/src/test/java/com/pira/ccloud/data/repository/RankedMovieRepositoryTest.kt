@@ -348,13 +348,25 @@ class RankedMovieRepositoryTest {
 
     @Test
     fun aYearLongerThanOneLoadIsFinishedBeforeAnOlderOne() = runBlocking {
-        // 2026 runs past the page limit of one load (30 pages here); 2025 comes after it
-        val pages = (0 until 32).map { listOf(movie(it + 1, 2026)) } + listOf(listOf(movie(100, 2025)))
+        // 2026 runs past the page limit of one load (60 pages); 2025 comes after it
+        val pages = (0 until 62).map { listOf(movie(it + 1, 2026)) } + listOf(listOf(movie(100, 2025)))
         val repo = repository(pages, mergeRecentYears = true)
         val first = repo.getRankedMovies(0, 0, FilterType.NEWEST, emptySet())
         // Only 2026, not the next 2026 pages treated as "last year" nor 2025
-        assertEquals((1..30).toSet(), first.movies.map { it.id }.toSet())
+        assertEquals((1..60).toSet(), first.movies.map { it.id }.toSet())
         val second = repo.getRankedMovies(first.lastPage + 1, 0, FilterType.NEWEST, first.handledIds)
-        assertEquals(setOf(31, 32), second.movies.map { it.id }.toSet())
+        assertEquals(setOf(61, 62), second.movies.map { it.id }.toSet())
+    }
+
+    @Test
+    fun aLongThisYearStillLeavesRoomForLastYearInTheFirstLoad() = runBlocking {
+        // About 1,000 movies from this year (45 pages), then last year's: both are ranked together
+        val pages = (0 until 45).map { listOf(movie(it + 1, 2026)) } +
+            listOf(listOf(movie(100, 2025), movie(101, 2025)), listOf(movie(200, 2024)))
+        val first = repository(pages, mergeRecentYears = true).getRankedMovies(0, 0, FilterType.NEWEST, emptySet())
+        val ids = first.movies.map { it.id }.toSet()
+        assertTrue(ids.containsAll((1..45).toList()))
+        assertTrue(ids.containsAll(listOf(100, 101)))
+        assertFalse(200 in ids)
     }
 }

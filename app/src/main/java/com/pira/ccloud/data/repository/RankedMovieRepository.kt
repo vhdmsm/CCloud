@@ -595,13 +595,15 @@ class RankedMovieRepository(
         const val LOG_TAG = "CCloudRanking"
         const val MIN_BATCH_SIZE = 12
         const val MAX_PAGES_PER_LOAD = 3
-        // A year with more pages than this (about 700 movies) is ranked in parts (a limit on the
-        // requests of one load)
-        const val MAX_PAGES_PER_YEAR = 30
+        // A year with more pages than this (about 1,400 movies) is ranked in parts (a limit on the
+        // requests of one load). At 30 (about 700) all of 2026 didn't fit, so the first load
+        // stopped inside this year and never ranked (or got data for) last year's movies
+        const val MAX_PAGES_PER_YEAR = 60
         const val MAX_YEARS_PER_LOAD = 3
         const val UPDATE_INTERVAL_MS = 1_000L
         // The site answers in 1.5 to 2 s a page whatever the number asked for at once
-        const val PAGES_READ_AHEAD = 6
+        // (a long year's pages are read 12 at a time)
+        const val PAGES_READ_AHEAD = 12
         // Pages of the server's IMDB list read for the best titles of all years (first load only)
         const val ALL_YEARS_PAGES = 3
         const val PAGE_RETRIES = 2
