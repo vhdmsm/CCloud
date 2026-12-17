@@ -206,4 +206,21 @@ class RecommendationRulesTest {
         ).map { it.movie.id }
         assertEquals(listOf(2, 1), picks)
     }
+
+    @Test
+    fun tasteFitRaisesLikedGenresAndLowersDislikedOnes() {
+        val noTaste = RecommendationRules.taste(emptyList(), "movie", now)
+        assertEquals(0.0, RecommendationRules.tasteFit(movie(1, 8.0, crime), noTaste), 1e-9)
+
+        val history = listOf(seen(10, crime), seen(11, crime, drama), seen(12, crime))
+        val disliked = listOf(disliked(20, horror), disliked(21, horror), disliked(22, horror))
+        val taste = RecommendationRules.taste(history, "movie", now, disliked)
+        val liked = RecommendationRules.tasteFit(movie(1, 8.0, crime), taste)
+        val neutral = RecommendationRules.tasteFit(movie(2, 8.0, scifi, country = korea), taste)
+        val avoided = RecommendationRules.tasteFit(movie(3, 8.0, horror, country = korea), taste)
+        assertTrue(liked > 0.5)
+        assertEquals(0.0, neutral, 1e-9)
+        assertTrue(avoided < -0.5)
+        assertTrue(liked <= 1.0 && avoided >= -1.0)
+    }
 }
