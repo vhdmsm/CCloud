@@ -262,6 +262,28 @@ object RecommendationRules {
         return 0.5.pow(age / RECENCY_HALF_LIFE_YEARS)
     }
 
+    // Taste fit (see tasteFit): genres count more than countries
+    private const val FIT_GENRE_SHARE = 0.75
+    private const val FIT_COUNTRY_SHARE = 0.25
+
+    /**
+     * -1..1: how well [movie] fits the user's taste. Up to 1 for the genres and countries they
+     * watch most (the top genre counts 1), down to -1 for those of titles marked "Not for me"
+     * (at full strength once a few are marked). 0 without any history.
+     */
+    fun tasteFit(movie: Movie, taste: Taste): Double {
+        fun share(values: Map<String, Double>, keys: List<String>): Double {
+            val top = values.values.maxOrNull()?.takeIf { it > 0 } ?: return 0.0
+            return (keys.sumOf { values[it] ?: 0.0 } / top).coerceIn(0.0, 1.0)
+        }
+        val genres = movie.genres.map { key(it) }.filter { it.isNotEmpty() }.distinct()
+        val countries = movie.country.map { it.title.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        val like = FIT_GENRE_SHARE * share(taste.genres, genres) + FIT_COUNTRY_SHARE * share(taste.countries, countries)
+        val avoid = taste.avoidStrength *
+            (FIT_GENRE_SHARE * share(taste.avoidGenres, genres) + FIT_COUNTRY_SHARE * share(taste.avoidCountries, countries))
+        return (like - avoid).coerceIn(-1.0, 1.0)
+    }
+
     private fun mainGenre(movie: Movie, taste: Taste): String =
         movie.genres.map { key(it) }.maxByOrNull { taste.genres[it] ?: 0.0 } ?: ""
 

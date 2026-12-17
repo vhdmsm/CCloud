@@ -49,6 +49,9 @@ class RankedMovieRepository(
     // Whether one more title may get new (paid) data now; test mode allows a few a day
     // (builds without keys never fetch: they rank with the shared data alone)
     private val mayFetchNewData: () -> Boolean = { WatchmodeClient.isConfigured && DataUsage.tryUseLookup() },
+    // Best Overall: how well a title fits the user's taste (-1..1, from Seen, Watching and Not for
+    // me; 0 without history), added at MovieRanking.TASTE_WEIGHT
+    private val tasteFit: (Movie) -> Double = { 0.0 },
     // Series Best Overall: the most popular series, to pick which series get data first (null: unknown)
     private val seriesPopularity: suspend () -> SeriesPopularity? = {
         if (WatchmodeClient.hasData) WatchmodeClient.popularSeries(MovieRanking.SERIES_MIN_START_YEAR) else null
@@ -465,8 +468,11 @@ class RankedMovieRepository(
             dataMissing || castMissing -> facts.imdb
             else -> MovieRanking.score(filterType, facts, year)
         }
+        // Best Overall leans a little towards the user's taste; the quality stays the main part
+        fun tasteOf(facts: MovieFacts): Double =
+            if (filterType == FilterType.BEST_OVERALL && !dataMissing) MovieRanking.TASTE_WEIGHT * tasteFit(facts.movie) else 0.0
         // Each score worked out once, not at every comparison (this runs every second while loading)
-        val scored = batch.map { it to scoreOf(it) }
+        val scored = batch.map { it to scoreOf(it) + tasteOf(it) }
         val byScore = compareByDescending<Pair<MovieFacts, Double>> { it.second }
         // Ties go to the better IMDB score (so movies still waiting for data keep the IMDB order);
         // for Newest the server's order (newest added first) stays
@@ -764,6 +770,11 @@ object MovieRanking {
         val points = awards.oscarWins * 10.0 + awards.oscarNominations * 3.0 + otherWins + otherNominations * 0.25
         return logScale(points, 200.0)
     }
+
+    // Best Overall: the most a title's fit with the user's taste adds (or, for disliked genres and
+    // countries, takes off). Neighbouring titles differ by about 0.01 to 0.05, so a fitting title
+    // moves up a few places, but a clearly better one (0.15+) still comes first
+    const val TASTE_WEIGHT = 0.08
 
     // Best Overall weights; they add up to 1. 2.4.1 raised the rating to 55% (popularity 20%,
     // actors 15%, awards 10%) and the top got worse, so 30/20/30/20 was restored in 2.4.4; 2.4.6

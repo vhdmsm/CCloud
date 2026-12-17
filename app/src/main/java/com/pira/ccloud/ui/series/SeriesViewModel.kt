@@ -61,6 +61,7 @@ class SeriesViewModel(application: Application) : AndroidViewModel(application) 
     // The series of the pages read, to turn the ranked list (ranked as movies) back into series
     private val seriesById = ConcurrentHashMap<Int, Series>()
     private val rankedRepository = RankedMovieRepository(
+        tasteFit = { movie -> taste?.let { RecommendationRules.tasteFit(movie, it) } ?: 0.0 },
         fetchPage = { page, genreId, filterType ->
             // The ranked sorts read the whole newest-first list (about 240 pages), kept on the device
             // (SiteListCache)
@@ -137,6 +138,16 @@ class SeriesViewModel(application: Application) : AndroidViewModel(application) 
         WatchHistory.load(application, WatchStatus.SEEN).filter { it.item.type == "series" }.map { it.item.id }.toSet()
     } catch (e: Exception) {
         emptySet()
+    }
+    
+    // The user's taste (Seen, Watching, Not for me), which Best Overall leans towards a little;
+    // updated with the suggestions
+    @Volatile
+    private var taste: RecommendationRules.Taste? = try {
+        RecommendationRules.taste(WatchHistory.load(application), "series", System.currentTimeMillis(), NotForMe.load(application))
+            .takeUnless { it.isEmpty && it.avoidGenres.isEmpty() }
+    } catch (e: Exception) {
+        null
     }
     
     // Not seen first, each part in the batch's order
@@ -377,6 +388,8 @@ class SeriesViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 notForMeIds = disliked.filter { it.type == "series" }.map { it.id }.toSet()
                 seenIds = history.filter { it.status == WatchStatus.SEEN && it.item.type == "series" }.map { it.item.id }.toSet()
+                taste = RecommendationRules.taste(history, "series", System.currentTimeMillis(), disliked)
+                    .takeUnless { it.isEmpty && it.avoidGenres.isEmpty() }
                 val result = recommendationRepository.recommend(history, disliked)
                 recommendations = result.items.mapNotNull { pick ->
                     suggestedById[pick.movie.id]?.let { it to pick.because }

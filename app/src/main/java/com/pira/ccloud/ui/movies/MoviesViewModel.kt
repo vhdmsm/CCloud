@@ -45,13 +45,16 @@ class MoviesViewModel(application: Application) : AndroidViewModel(application) 
 
     private val repository = MovieRepository()
     // The ranked sorts read the newest-first list (many pages), kept on the device (SiteListCache)
-    private val rankedRepository = RankedMovieRepository({ page, genreId, filterType ->
-        if (filterType == FilterType.BY_YEAR) {
-            repository.getMoviesCached(page, genreId, filterType, SITE_LIST_MAX_AGE_MS)
-        } else {
-            repository.getMovies(page, genreId, filterType)
-        }
-    })
+    private val rankedRepository = RankedMovieRepository(
+        fetchPage = { page, genreId, filterType ->
+            if (filterType == FilterType.BY_YEAR) {
+                repository.getMoviesCached(page, genreId, filterType, SITE_LIST_MAX_AGE_MS)
+            } else {
+                repository.getMovies(page, genreId, filterType)
+            }
+        },
+        tasteFit = { movie -> taste?.let { RecommendationRules.tasteFit(movie, it) } ?: 0.0 }
+    )
     private val genreRepository = GenreRepository()
     private val recommendationRepository = RecommendationRepository(
         type = "movie",
@@ -92,6 +95,16 @@ class MoviesViewModel(application: Application) : AndroidViewModel(application) 
         WatchHistory.load(application, WatchStatus.SEEN).filter { it.item.type == "movie" }.map { it.item.id }.toSet()
     } catch (e: Exception) {
         emptySet()
+    }
+    
+    // The user's taste (Seen, Watching, Not for me), which Best Overall leans towards a little;
+    // updated with the suggestions
+    @Volatile
+    private var taste: RecommendationRules.Taste? = try {
+        RecommendationRules.taste(WatchHistory.load(application), "movie", System.currentTimeMillis(), NotForMe.load(application))
+            .takeUnless { it.isEmpty && it.avoidGenres.isEmpty() }
+    } catch (e: Exception) {
+        null
     }
     
     // Not seen first, each part in the batch's order
@@ -168,6 +181,8 @@ class MoviesViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 notForMeIds = disliked.filter { it.type == "movie" }.map { it.id }.toSet()
                 seenIds = history.filter { it.status == WatchStatus.SEEN && it.item.type == "movie" }.map { it.item.id }.toSet()
+                taste = RecommendationRules.taste(history, "movie", System.currentTimeMillis(), disliked)
+                    .takeUnless { it.isEmpty && it.avoidGenres.isEmpty() }
                 val result = recommendationRepository.recommend(history, disliked)
                 recommendations = result.items
                 recommendationGenres = result.topGenres

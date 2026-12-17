@@ -369,4 +369,22 @@ class RankedMovieRepositoryTest {
         assertTrue(ids.containsAll(listOf(100, 101)))
         assertFalse(200 in ids)
     }
+
+    @Test
+    fun bestOverallLeansALittleTowardsTheUsersTaste() = runBlocking {
+        // Movie 2 is a bit weaker but fits the taste; movie 3 is clearly better and doesn't
+        val pages = listOf(listOf(movie(1, 2026), movie(2, 2026), movie(3, 2026)))
+        val popularity = mapOf(1 to 0.60, 2 to 0.58, 3 to 0.95)
+        val repo = RankedMovieRepository(
+            fetchPage = { page, _, _ -> pages.getOrElse(page) { emptyList() } },
+            mayMergeRecentYears = { false },
+            lookUpFacts = { movie, _, _ ->
+                RankedMovieRepository.MovieFacts(movie, MovieInfo(popularity.getValue(movie.id), 0.5, 0.9, 0.5, "", "tt${movie.id}", "en"), null)
+            },
+            tasteFit = { if (it.id == 2) 1.0 else 0.0 }
+        )
+        assertEquals(listOf(3, 2, 1), repo.getRankedMovies(0, 0, FilterType.BEST_OVERALL, emptySet()).movies.map { it.id })
+        // Other sorts don't use the taste
+        assertEquals(listOf(3, 1, 2), repo.getRankedMovies(0, 0, FilterType.MOST_POPULAR, emptySet()).movies.map { it.id })
+    }
 }
