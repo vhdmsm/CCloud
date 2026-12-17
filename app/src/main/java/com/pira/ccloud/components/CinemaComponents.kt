@@ -41,6 +41,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -395,6 +397,36 @@ private fun Modifier.longPressable(onClick: () -> Unit, onLongClick: () -> Unit)
 /** Asks whether to hide [title] as "Not for me" (and suggest fewer titles like it). */
 @Composable
 fun NotForMeDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    LongPressConfirmDialog(
+        heading = tr("Not for me"),
+        message = tr("Hide \"%s\" and show fewer titles like it?", title),
+        confirmLabel = tr("Hide"),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss
+    )
+}
+
+/** Asks whether to take [title] off the Continue Watching row. */
+@Composable
+fun RemoveFromContinueWatchingDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    LongPressConfirmDialog(
+        heading = tr("Continue Watching"),
+        message = tr("Remove \"%s\" from Continue Watching?", title),
+        confirmLabel = tr("Remove"),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss
+    )
+}
+
+/** A yes / cancel question opened by a long press on a poster. */
+@Composable
+private fun LongPressConfirmDialog(
+    heading: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
     // The remote's OK may still be held from the long press (it keeps repeating): the buttons take
     // OK only after it was let go and pressed again, so the dialog doesn't answer itself
     val armed = remember { booleanArrayOf(false) }
@@ -407,10 +439,10 @@ fun NotForMeDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) 
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = tr("Not for me")) },
-        text = { Text(tr("Hide \"%s\" and show fewer titles like it?", title)) },
+        title = { Text(text = heading) },
+        text = { Text(message) },
         confirmButton = {
-            TextButton(onClick = onConfirm, modifier = waitForFreshPress) { Text(tr("Hide")) }
+            TextButton(onClick = onConfirm, modifier = waitForFreshPress) { Text(confirmLabel) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = waitForFreshPress) { Text(tr("Cancel")) }
@@ -474,17 +506,32 @@ fun RecommendedRow(titles: List<SuggestedTitle>, likedGenres: List<String>, modi
 
 /**
  * A row of the movies (or series) the user has started, newest first, at the top of a list.
+ * A long press (held OK on the remote) offers to take a title off the row.
  * Shows nothing when there are none.
  */
 @Composable
 fun ContinueWatchingRow(type: String, navController: NavController?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val started = remember(type) {
+    var reloads by remember { mutableStateOf(0) }
+    val started = remember(type, reloads) {
         WatchHistory.load(context, WatchStatus.WATCHING)
             .filter { it.item.type == type }
             .sortedByDescending { it.updatedAt }
             .take(15)
             .map { it.item }
+    }
+    // The title held down on, asked about before it leaves the row
+    var removing by remember { mutableStateOf<FavoriteItem?>(null) }
+    removing?.let { item ->
+        RemoveFromContinueWatchingDialog(
+            title = item.title,
+            onConfirm = {
+                WatchHistory.remove(context, item.id, item.type)
+                removing = null
+                reloads++
+            },
+            onDismiss = { removing = null }
+        )
     }
     if (started.isEmpty()) return
     val isTv = remember { DeviceUtils.isTv(context) }
@@ -505,7 +552,8 @@ fun ContinueWatchingRow(type: String, navController: NavController?, modifier: M
                     imdb = item.imdb,
                     modifier = Modifier.width(if (isTv) 120.dp else 104.dp),
                     showDetails = false,
-                    onClick = { openSaved(context, navController, item) }
+                    onClick = { openSaved(context, navController, item) },
+                    onLongClick = { removing = item }
                 )
             }
         }

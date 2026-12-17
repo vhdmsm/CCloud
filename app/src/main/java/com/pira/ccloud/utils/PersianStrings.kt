@@ -32,6 +32,7 @@ object PersianStrings {
         "Not for me" to "مناسب من نیست",
         "Hide \"%s\" and show fewer titles like it?" to "«%s» پنهان شود و عنوان‌های مشابه کمتر نشان داده شوند؟",
         "Hide" to "پنهان کن",
+        "Remove \"%s\" from Continue Watching?" to "«%s» از ادامه تماشا حذف شود؟",
         "%d titles hidden from the lists and suggestions" to "%d عنوان از فهرست‌ها و پیشنهادها پنهان شده است",
         "Long-press a poster to mark it. Tap here to show them all again." to "برای علامت زدن، روی پوستر نگه دارید. برای نمایش دوبارهٔ همه، اینجا را بزنید.",
         "Show all the titles you marked Not for me again?" to "همه عنوان‌هایی که «مناسب من نیست» زده‌اید دوباره نشان داده شوند؟",
