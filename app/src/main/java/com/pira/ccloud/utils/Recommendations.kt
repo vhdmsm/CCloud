@@ -37,6 +37,8 @@ object RecommendationRules {
     // Lead actors and directors of the titles the user watched
     private const val PEOPLE_SHARE = 0.12
     private const val QUALITY_SHARE = 0.28
+    // A Best Overall score of this counts as full quality (the very best titles reach about it)
+    private const val QUALITY_FULL = 0.7
     // Newer titles first: this year's score fully, one RECENCY_HALF_LIFE_YEARS old half
     private const val RECENCY_SHARE = 0.22
     private const val RECENCY_HALF_LIFE_YEARS = 6.0
@@ -201,10 +203,13 @@ object RecommendationRules {
         val qualities = pool.associate { movie ->
             movie.id to (quality[movie.id] ?: ((movie.imdb - MIN_IMDB) / (TOP_IMDB - MIN_IMDB)).coerceIn(0.0, 1.0))
         }
-        val maxQuality = qualities.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
 
         val base = pool.associate { movie ->
-            val quality = (qualities[movie.id] ?: 0.0) / maxQuality
+            // A given quality (Best Overall) counts fully from QUALITY_FULL up; it isn't compared
+            // with the pool's best, so a weak pool doesn't make a weak title look strong
+            val given = movie.id in quality
+            val q = qualities[movie.id] ?: 0.0
+            val quality = if (given) (q / QUALITY_FULL).coerceIn(0.0, 1.0) else q
             val score = GENRE_SHARE * (genreScores[movie.id] ?: 0.0) / maxGenre +
                 COUNTRY_SHARE * (countryScores[movie.id] ?: 0.0) / maxCountry +
                 PEOPLE_SHARE * (peopleScores[movie.id] ?: 0.0) / maxPeople +
