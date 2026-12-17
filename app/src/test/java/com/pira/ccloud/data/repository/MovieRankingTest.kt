@@ -98,37 +98,23 @@ class MovieRankingTest {
     }
 
     @Test
-    fun bestOverallPutsWellRatedMoviesAboveWeakBlockbusters() {
-        val rating = { imdb: Double -> OmdbClient.Rating(imdb, 200_000) }
-        // A 6.3 blockbuster everyone talks about, with famous leads
-        val blockbuster = MovieFacts(movie(1, 6.3, currentYear - 3), info(popularity = 99.9, relevance = 99.9, cast = 0.8), null, rating(6.3))
-        // An 8.2 drama that's known (top 5%) but not trending, with lesser-known actors
-        val drama = MovieFacts(movie(2, 8.2, currentYear - 3), info(popularity = 95.0, relevance = 97.0, cast = 0.3), null, rating(8.2))
-        assertEquals(listOf(2, 1), ranked(FilterType.BEST_OVERALL, blockbuster, drama))
-        // The same for this year's movies (awards' share spread) and for series
-        val thisYear = { f: MovieFacts -> f.copy(movie = f.movie.copy(year = currentYear)) }
-        assertEquals(listOf(2, 1), ranked(FilterType.BEST_OVERALL, thisYear(blockbuster), thisYear(drama)))
-        assertTrue(
-            MovieRanking.seriesBestOverallScore(drama, currentYear) > MovieRanking.seriesBestOverallScore(blockbuster, currentYear)
-        )
-        // A full point of IMDB rating outweighs being far more popular
-        val popular7 = MovieFacts(movie(3, 7.0, currentYear - 3), info(popularity = 99.9, relevance = 99.9, cast = 0.6), null, rating(7.0))
-        val known8 = MovieFacts(movie(4, 8.0, currentYear - 3), info(popularity = 99.0, relevance = 99.0, cast = 0.4), null, rating(8.0))
-        assertEquals(listOf(4, 3), ranked(FilterType.BEST_OVERALL, popular7, known8))
+    fun topRatedTrustsTheSitesScoreWithoutDataButBestOverallDoesnt() {
+        val noData = MovieFacts(movie(1, 8.5, currentYear - 2), null, null)
+        val weakWithData = MovieFacts(movie(2, 6.5, currentYear - 2), info(popularity = 99.0, relevance = 99.0, cast = 0.5), null)
+        // Top Rated: the site's score counts for a title with no data yet
+        assertEquals(listOf(1, 2), ranked(FilterType.TOP_RATED, noData, weakWithData))
+        assertTrue(MovieRanking.ratingConfidence(noData) > 0.5)
+        // Best Overall (as before 2.4.1): an unknown title doesn't lead
+        assertEquals(listOf(2, 1), ranked(FilterType.BEST_OVERALL, noData, weakWithData))
+        assertEquals(0.0, MovieRanking.ratingConfidence(noData, noDataConfidence = 0.0), 0.0)
     }
 
     @Test
-    fun aStrongMovieWithoutDataYetIsntBuriedBelowWeakerOnesWithData() {
-        // Test mode gives data to 20 titles a day: most of the list has none yet
-        val noData = MovieFacts(movie(1, 8.5, currentYear - 2), null, null)
-        val weakWithData = MovieFacts(movie(2, 6.5, currentYear - 2), info(popularity = 99.0, relevance = 99.0, cast = 0.5), null)
-        assertEquals(listOf(1, 2), ranked(FilterType.BEST_OVERALL, noData, weakWithData))
-        assertEquals(listOf(1, 2), ranked(FilterType.TOP_RATED, noData, weakWithData))
-        // The site's score is trusted fairly, not counted as an average 6.0
-        assertTrue(MovieRanking.ratingConfidence(noData) > 0.5)
-        // But a well-known strong movie with data still beats it
-        val strongWithData = MovieFacts(movie(3, 8.4, currentYear - 2), info(popularity = 99.9, relevance = 99.9, cast = 0.7), null, OmdbClient.Rating(8.4, 500_000))
-        assertEquals(listOf(3, 1), ranked(FilterType.BEST_OVERALL, noData, strongWithData))
+    fun bestOverallKeepsItsTunedWeights() {
+        assertEquals(0.30, MovieRanking.RATING_WEIGHT, 1e-9)
+        assertEquals(0.20, MovieRanking.AWARDS_WEIGHT, 1e-9)
+        assertEquals(0.30, MovieRanking.POPULARITY_WEIGHT, 1e-9)
+        assertEquals(0.20, MovieRanking.ACTORS_WEIGHT, 1e-9)
     }
 
     @Test
@@ -217,7 +203,7 @@ class MovieRankingTest {
         val parts = MovieRanking.bestOverallParts(thisYear, currentYear)
         assertTrue(parts.awardsSpread)
         assertEquals(0.0, parts.awards, 1e-9)
-        assertEquals((MovieRanking.RATING_WEIGHT + MovieRanking.AWARDS_WEIGHT / 3) * (7.9 - 6.0) / 3.0, parts.rating, 0.01)
+        assertEquals((0.30 + 0.20 / 3) * (7.9 - 5.0) / 4.0, parts.rating, 0.01)
         // Last year's movies are recent too (they're ranked together); older ones get no such help
         val lastYear = MovieFacts(movie(2, 7.9, currentYear - 1), info(popularity = 99.996, relevance = 99.873, cast = 0.5), null)
         assertTrue(MovieRanking.bestOverallParts(lastYear, currentYear).awardsSpread)
