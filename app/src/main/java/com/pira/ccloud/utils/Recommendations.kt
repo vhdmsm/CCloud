@@ -18,7 +18,7 @@ import kotlin.math.sqrt
 object RecommendationRules {
     // Only titles rated at least this on IMDb are suggested ("must watch")
     const val MIN_IMDB = 7.0
-    // A rating of this or more counts fully as quality
+    // Without a quality given, the IMDb rating is the quality: this or more counts fully
     private const val TOP_IMDB = 9.0
     const val DEFAULT_LIMIT = 20
 
@@ -30,10 +30,14 @@ object RecommendationRules {
     // A title watched this long ago counts half
     private const val HALF_LIFE_MS = 180L * 24 * 60 * 60 * 1000
 
-    // Parts of the score
-    private const val GENRE_SHARE = 0.5
-    private const val COUNTRY_SHARE = 0.15
-    private const val QUALITY_SHARE = 0.35
+    // Parts of the score. The quality is the Best Overall score when given (rating, popularity,
+    // actors, awards), compared with the best of the titles looked at
+    private const val GENRE_SHARE = 0.35
+    private const val COUNTRY_SHARE = 0.10
+    private const val QUALITY_SHARE = 0.30
+    // Newer titles first: this year's score fully, one RECENCY_HALF_LIFE_YEARS old half
+    private const val RECENCY_SHARE = 0.25
+    private const val RECENCY_HALF_LIFE_YEARS = 6.0
     // Titles that came out on top of a ranked list (awards, ratings, popularity) get this extra
     private const val VETTED_BONUS = 0.08
     // Each title already picked with the same main genre takes this off, so the row isn't all one genre
@@ -123,14 +127,18 @@ object RecommendationRules {
     /**
      * The best [limit] of [candidates] for [taste]: rated at least [MIN_IMDB], sharing a genre the
      * user likes, and not in [watchedIds] (the ids of the same kind in the watch history). [vettedIds] are titles a ranked list put on
-     * top; they get a little extra.
+     * top; they get a little extra. Titles from near [currentYear] score more. [quality] is each
+     * title's quality (0..1, e.g. its Best Overall score); a title without one is judged by its
+     * IMDb rating.
      */
     fun recommend(
         candidates: List<Movie>,
         taste: Taste,
         watchedIds: Set<Int>,
         vettedIds: Set<Int> = emptySet(),
-        limit: Int = DEFAULT_LIMIT
+        limit: Int = DEFAULT_LIMIT,
+        quality: Map<Int, Double> = emptyMap(),
+        currentYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
     ): List<Recommendation> {
         if (taste.isEmpty) return emptyList()
         val pool = candidates
@@ -166,11 +174,17 @@ object RecommendationRules {
         val maxAvoidGenre = avoidGenreScores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
         val maxAvoidCountry = avoidCountryScores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
 
+        val qualities = pool.associate { movie ->
+            movie.id to (quality[movie.id] ?: ((movie.imdb - MIN_IMDB) / (TOP_IMDB - MIN_IMDB)).coerceIn(0.0, 1.0))
+        }
+        val maxQuality = qualities.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+
         val base = pool.associate { movie ->
-            val quality = ((movie.imdb - MIN_IMDB) / (TOP_IMDB - MIN_IMDB)).coerceIn(0.0, 1.0)
+            val quality = (qualities[movie.id] ?: 0.0) / maxQuality
             val score = GENRE_SHARE * (genreScores[movie.id] ?: 0.0) / maxGenre +
                 COUNTRY_SHARE * (countryScores[movie.id] ?: 0.0) / maxCountry +
                 QUALITY_SHARE * quality +
+                RECENCY_SHARE * recency(movie.year, currentYear) +
                 (if (movie.id in vettedIds) VETTED_BONUS else 0.0) -
                 taste.avoidStrength * (
                     DISLIKED_GENRE_SHARE * (avoidGenreScores[movie.id] ?: 0.0) / maxAvoidGenre +
@@ -209,6 +223,13 @@ object RecommendationRules {
             .filter { it.second > 0.0 }
             .maxByOrNull { it.second }
             ?.first?.title
+    }
+
+    /** 1 for a title from [currentYear] (or later), half for one [RECENCY_HALF_LIFE_YEARS] older; 0 when unknown. */
+    fun recency(year: Int, currentYear: Int): Double {
+        if (year <= 0) return 0.0
+        val age = (currentYear - year).coerceAtLeast(0)
+        return 0.5.pow(age / RECENCY_HALF_LIFE_YEARS)
     }
 
     private fun mainGenre(movie: Movie, taste: Taste): String =

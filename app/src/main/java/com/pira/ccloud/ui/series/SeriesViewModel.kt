@@ -87,6 +87,13 @@ class SeriesViewModel : ViewModel() {
                 item.toMovie()
             }
         },
+        // The same newest-first list the ranked sorts read (kept on the device)
+        fetchNewest = { page, genreId ->
+            repository.getSeriesCached(page, genreId, FilterType.BY_YEAR, SITE_LIST_MAX_AGE_MS).map { item ->
+                suggestedById[item.id] = item
+                item.toMovie()
+            }
+        },
         savedLists = {
             VETTED_SORTS.flatMap { RankedListStore.series("${it.name}-0")?.series.orEmpty() }.map { item ->
                 suggestedById[item.id] = item
@@ -95,7 +102,14 @@ class SeriesViewModel : ViewModel() {
         },
         isWanted = { movie ->
             MovieRanking.isCandidate(movie, FilterType.TOP_PICKS) && suggestedById[movie.id]?.let { isSuggestible(it) } == true
-        }
+        },
+        // The series Best Overall quality (its start year is weighed by the suggestions' recency)
+        quality = { movie, cachedOnly ->
+            RecommendationRepository.Quality.of(rankedRepository.bestOverallFacts(movie, cachedOnly)) {
+                MovieRanking.seriesQualityParts(it, java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)).total
+            }
+        },
+        mayFetch = { rankedRepository.mayFetchData() }
     )
     
     // Suggested for the user from their Seen history, shown above the list (empty without history)

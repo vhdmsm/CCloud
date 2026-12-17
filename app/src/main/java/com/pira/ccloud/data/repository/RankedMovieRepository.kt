@@ -530,6 +530,16 @@ class RankedMovieRepository(
         return custom(movie, filterType, cachedOnly)
     }
 
+    /**
+     * The Best Overall data of one title, for the suggestions; [cachedOnly] makes no requests.
+     * Null when Best Overall would leave it out (e.g. an Indian title, or rated too low now).
+     */
+    suspend fun bestOverallFacts(movie: Movie, cachedOnly: Boolean): MovieFacts? =
+        facts(movie, FilterType.BEST_OVERALL, cachedOnly)
+
+    /** Whether one more title may get new (paid) data now. */
+    fun mayFetchData(): Boolean = mayFetchNewData()
+
     // Series of the same name are told apart by language (from the site's countries)
     private fun languages(movie: Movie): Set<String> = if (series) MovieRanking.languagesOf(movie.country) else emptySet()
 

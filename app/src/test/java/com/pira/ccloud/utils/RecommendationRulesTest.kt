@@ -156,4 +156,37 @@ class RecommendationRulesTest {
         ).map { it.movie.id }
         assertEquals(listOf(2, 1), picks)
     }
+
+    @Test
+    fun newerTitlesComeFirst() {
+        val history = listOf(seen(10, drama))
+        val taste = RecommendationRules.taste(history, "movie", now)
+        val picks = RecommendationRules.recommend(
+            listOf(movie(1, 8.5, drama).copy(year = 1995), movie(2, 7.8, drama).copy(year = 2024)),
+            taste,
+            emptySet(),
+            currentYear = 2026
+        ).map { it.movie.id }
+        assertEquals(listOf(2, 1), picks)
+    }
+
+    @Test
+    fun recencyHalvesEverySixYears() {
+        assertEquals(1.0, RecommendationRules.recency(2026, 2026), 1e-9)
+        assertEquals(0.5, RecommendationRules.recency(2020, 2026), 1e-9)
+        assertEquals(0.0, RecommendationRules.recency(0, 2026), 1e-9)
+    }
+
+    @Test
+    fun theGivenQualityBeatsTheImdbRating() {
+        // The Best Overall quality (popularity, actors, awards...) decides, not the IMDb score alone
+        val taste = RecommendationRules.taste(listOf(seen(10, drama)), "movie", now)
+        val picks = RecommendationRules.recommend(
+            listOf(movie(1, 8.8, drama), movie(2, 7.4, drama)),
+            taste,
+            emptySet(),
+            quality = mapOf(1 to 0.2, 2 to 0.8)
+        ).map { it.movie.id }
+        assertEquals(listOf(2, 1), picks)
+    }
 }
