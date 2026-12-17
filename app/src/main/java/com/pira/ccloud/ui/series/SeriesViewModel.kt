@@ -102,7 +102,14 @@ class SeriesViewModel : ViewModel() {
         },
         isWanted = { movie ->
             MovieRanking.isCandidate(movie, FilterType.TOP_PICKS) && suggestedById[movie.id]?.let { isSuggestible(it) } == true
-        }
+        },
+        // The series Best Overall quality (its start year is weighed by the suggestions' recency)
+        quality = { movie, cachedOnly ->
+            RecommendationRepository.Quality.of(rankedRepository.bestOverallFacts(movie, cachedOnly)) {
+                MovieRanking.seriesQualityParts(it, java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)).total
+            }
+        },
+        mayFetch = { rankedRepository.mayFetchData() }
     )
     
     // Suggested for the user from their Seen history, shown above the list (empty without history)

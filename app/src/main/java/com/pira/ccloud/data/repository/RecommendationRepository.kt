@@ -7,7 +7,11 @@ import com.pira.ccloud.utils.RecommendationRules
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * The "Recommended for you" row of the movies or the series: the site's best rated and newest
@@ -17,15 +21,40 @@ import kotlinx.coroutines.coroutineScope
  * [fetchPage] reads a page of the site's list sorted by IMDb score for a genre (0 = all);
  * [fetchNewest] a page of its newest-first list (the one the ranked sorts keep on the device);
  * [savedLists] gives the ranked lists kept on the device; [isWanted] leaves out titles the list
- * hides (Indian titles, the site's own posts...).
+ * hides (Indian titles, the site's own posts...). [quality] gives a title's Best Overall quality
+ * (null: Best Overall leaves it out), from the data kept on the device when [cachedOnly] (else it
+ * may request it); [mayFetch] says whether one more title may get new data now.
  */
 class RecommendationRepository(
     private val type: String,
     private val fetchPage: suspend (page: Int, genreId: Int) -> List<Movie>,
     private val fetchNewest: suspend (page: Int, genreId: Int) -> List<Movie>,
     private val savedLists: suspend () -> List<Movie>,
-    private val isWanted: (Movie) -> Boolean
+    private val isWanted: (Movie) -> Boolean,
+    private val quality: suspend (movie: Movie, cachedOnly: Boolean) -> Quality? = { _, _ -> Quality(0.0, hasData = false) },
+    private val mayFetch: () -> Boolean = { false }
 ) {
+    /** A title's quality (0..1); [hasData] is false when it's only estimated from the site's score. */
+    data class Quality(val value: Double, val hasData: Boolean) {
+        companion object {
+            // A title without data can't lead: its estimate (from the site's IMDb score) counts this much
+            private const val NO_DATA_FACTOR = 0.6
+
+            /**
+             * The quality of a title from its Best Overall data, scored by [score]; without any data,
+             * an estimate from the site's IMDb score. Null when Best Overall leaves it out.
+             */
+            fun of(facts: RankedMovieRepository.MovieFacts?, score: (RankedMovieRepository.MovieFacts) -> Double): Quality? {
+                facts ?: return null
+                if (facts.info == null && facts.rating == null) {
+                    val rating = MovieRanking.weightedRating(facts.imdb, MovieRanking.ratingConfidence(facts))
+                    return Quality(((rating - 5.0) / 4.0).coerceIn(0.0, 1.0) * NO_DATA_FACTOR, hasData = false)
+                }
+                return Quality(score(facts).coerceIn(0.0, 1.0), hasData = true)
+            }
+        }
+    }
+
     companion object {
         // Pages of the best rated list read for all genres and for each favourite genre
         private const val PAGES_ALL = 3
@@ -36,6 +65,9 @@ class RecommendationRepository(
         private const val NEWEST_PAGES_PER_GENRE = 2
         // The titles read are kept this long (the history is read again every time)
         private const val POOL_MAX_AGE_MS = 6L * 60 * 60 * 1000
+        // The best suggestions without data get it (when allowed), this many at most each time
+        private const val MAX_FETCHES = 30
+        private const val PARALLEL_FETCHES = 4
     }
 
     data class Result(val items: List<RecommendationRules.Recommendation>, val topGenres: List<String>)
@@ -44,6 +76,8 @@ class RecommendationRepository(
     private var vettedIds: Set<Int> = emptySet()
     private var poolGenres: Set<Int> = emptySet()
     private var poolReadAt = 0L
+    // Each title's quality; titles Best Overall leaves out are dropped from the pool
+    private val qualities = HashMap<Int, Quality>()
 
     suspend fun recommend(
         history: List<WatchHistoryItem>,
@@ -61,8 +95,48 @@ class RecommendationRepository(
         // Titles watched or marked "Not for me" aren't suggested
         val watchedIds = history.filter { it.item.type == type }.map { it.item.id }.toSet() +
             disliked.filter { it.type == type }.map { it.id }
-        val items = RecommendationRules.recommend(pool, taste, watchedIds, vettedIds)
+        val first = rank(taste, watchedIds)
+        // The best ones still judged by the site's score alone get their data, and all is ranked again
+        val missing = first.map { it.movie }.filter { qualities[it.id]?.hasData == false }.take(MAX_FETCHES)
+        val items = if (missing.isNotEmpty() && fetchQualities(missing)) rank(taste, watchedIds) else first
         return Result(items, RecommendationRules.topGenreNames(taste, 3))
+    }
+
+    private fun rank(taste: RecommendationRules.Taste, watchedIds: Set<Int>) = RecommendationRules.recommend(
+        pool, taste, watchedIds, vettedIds, quality = qualities.mapValues { it.value.value }
+    )
+
+    // True when any title got data
+    private suspend fun fetchQualities(movies: List<Movie>): Boolean = coroutineScope {
+        val permits = Semaphore(PARALLEL_FETCHES)
+        val results = movies.map { movie ->
+            async {
+                permits.withPermit {
+                    // Each title asks (a build without keys, or out of today's allowance, gets none)
+                    if (!mayFetch()) return@withPermit null
+                    try {
+                        movie to quality(movie, false)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+            }
+        }.awaitAll().filterNotNull()
+        var changed = false
+        for ((movie, result) in results) {
+            if (result == null) {
+                // Best Overall leaves it out (e.g. Indian, or rated too low now)
+                pool = pool.filterNot { it.id == movie.id }
+                qualities.remove(movie.id)
+                changed = true
+            } else if (result.hasData) {
+                qualities[movie.id] = result
+                changed = true
+            }
+        }
+        changed
     }
 
     private suspend fun readPool(genreIds: List<Int>) = coroutineScope {
@@ -90,8 +164,23 @@ class RecommendationRepository(
         } catch (e: Exception) {
             emptyList()
         }
-        val all = (saved + read).filter { isWanted(it) }.distinctBy { it.id }
+        val wanted = (saved + read).filter { isWanted(it) }.distinctBy { it.id }
+        // Quality from the data kept on the device (no requests)
+        val known = HashMap<Int, Quality>()
+        val all = withContext(Dispatchers.IO) { wanted.filter { movie ->
+            val q = try {
+                quality(movie, true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Quality(0.0, hasData = false)
+            }
+            if (q != null) known[movie.id] = q
+            q != null
+        } }
         if (all.isNotEmpty()) {
+            qualities.clear()
+            qualities.putAll(known)
             pool = all
             vettedIds = saved.map { it.id }.toSet()
             poolGenres = genreIds.toSet()
